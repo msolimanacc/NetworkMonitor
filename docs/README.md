@@ -21,8 +21,8 @@ NetworkMonitor/
 │   └── NetworkMonitor.Tests/   # xUnit unit, live UDP/TCP DNS, and API integration tests
 ├── deploy/
 │   └── caddy/Caddyfile         # Reverse proxy config (LAN HTTP or Let's Encrypt HTTPS)
-├── agent-rust/                 # (Phase 2) Rust 4-crate desktop agent & server CLI
-├── mobile-flutter/             # (Phase 3) Flutter Android / iOS / iPadOS control app
+├── agent-rust/                 # Phase 2: Rust 4-crate desktop agent & server CLI
+├── mobile-flutter/             # Phase 3: Flutter Android / iOS / iPadOS control app
 ├── NetworkMonitor.slnx         # .NET 11 XML solution file
 ├── docker-compose.yml          # Proxmox VE LXC deployment stack
 ├── .env.example                # Environment variable template (never commit .env!)

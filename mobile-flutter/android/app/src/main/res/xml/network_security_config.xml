@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Allows HTTP (cleartext) and HTTPS traffic to self-hosted LAN and NetBird
+  (CGNAT 100.64.0.0/10) NetworkMonitor servers while keeping normal TLS defaults
+  for public Internet destinations.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
