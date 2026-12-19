@@ -3,6 +3,7 @@ using System.Net.WebSockets;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
 using NetworkMonitor.Core.Domain;
@@ -12,34 +13,56 @@ using NetworkMonitor.Infrastructure.Data;
 
 namespace NetworkMonitor.Web.Realtime;
 
-public sealed record WsConnection(
-    string ConnectionId,
-    WebSocket Socket,
-    bool IsAdmin,
-    Guid? UserId,
-    Guid? CliDeviceId,
-    HashSet<Guid> OwnedDeviceIds,
-    SemaphoreSlim SendLock);
+public sealed record WsOutgoingMessage(byte[] Bytes, bool CloseAfter);
+
+public sealed class WsConnection(
+    string connectionId,
+    bool isAdmin,
+    Guid? userId,
+    Guid? cliDeviceId,
+    HashSet<Guid> ownedDeviceIds)
+{
+    public string ConnectionId { get; } = connectionId;
+    public WebSocket? Socket { get; set; }
+    public bool IsAdmin { get; } = isAdmin;
+    public Guid? UserId { get; } = userId;
+    public Guid? CliDeviceId { get; } = cliDeviceId;
+    public HashSet<Guid> OwnedDeviceIds { get; } = ownedDeviceIds;
+    public CancellationTokenSource DisconnectCts { get; } = new();
+    public Channel<WsOutgoingMessage> SendChannel { get; } = Channel.CreateBounded<WsOutgoingMessage>(
+        new BoundedChannelOptions(256)
+        {
+            FullMode = BoundedChannelFullMode.DropOldest,
+            SingleReader = true,
+            SingleWriter = false
+        });
+}
 
 public sealed class WebSocketHub(
     IServiceScopeFactory scopeFactory,
     IJwtTokenService jwtTokenService,
     SetupKeyService setupKeyService,
+    IConfiguration configuration,
     ILogger<WebSocketHub> logger) : IRealtimeEventBus
 {
+    private const int MaxConnectionsPerUser = 16;
+    private const int MaxConnectionsPerCliDevice = 4;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
+    private readonly bool _allowQueryToken = configuration.GetValue("WebSockets:AllowQueryToken", false);
+    private readonly Lock _slotLock = new();
     private readonly ConcurrentDictionary<string, WsConnection> _connections = new();
 
     public bool IsDeviceConnected(Guid deviceId) =>
-        _connections.Values.Any(c => c.CliDeviceId == deviceId && c.Socket.State == WebSocketState.Open);
+        _connections.Values.Any(c => c.CliDeviceId == deviceId && c.Socket?.State == WebSocketState.Open);
 
     public IReadOnlyCollection<Guid> GetConnectedCliDeviceIds() =>
         _connections.Values
-            .Where(c => c.CliDeviceId.HasValue && c.Socket.State == WebSocketState.Open)
+            .Where(c => c.CliDeviceId.HasValue && c.Socket?.State == WebSocketState.Open)
             .Select(c => c.CliDeviceId!.Value)
             .Distinct()
             .ToArray();
@@ -60,18 +83,34 @@ public sealed class WebSocketHub(
             return;
         }
 
-        using var socket = await context.WebSockets.AcceptWebSocketAsync();
         var connId = Guid.NewGuid().ToString("N");
         var conn = new WsConnection(
             connId,
-            socket,
             connInfo.Value.IsAdmin,
             connInfo.Value.UserId,
             connInfo.Value.CliDeviceId,
-            connInfo.Value.OwnedDeviceIds,
-            new SemaphoreSlim(1, 1));
+            connInfo.Value.OwnedDeviceIds);
 
-        _connections[connId] = conn;
+        if (!TryAddConnectionWithLimit(conn))
+        {
+            context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+            conn.DisconnectCts.Dispose();
+            return;
+        }
+
+        WebSocket acceptedSocket;
+        try
+        {
+            acceptedSocket = await context.WebSockets.AcceptWebSocketAsync();
+        }
+        catch
+        {
+            _connections.TryRemove(connId, out _);
+            conn.DisconnectCts.Dispose();
+            throw;
+        }
+        using var _socketScope = acceptedSocket;
+        conn.Socket = acceptedSocket;
         logger.LogDebug("WebSocket connected: {ConnId} admin={IsAdmin} user={UserId} cli={CliDeviceId}",
             connId, conn.IsAdmin, conn.UserId, conn.CliDeviceId);
 
@@ -85,12 +124,15 @@ public sealed class WebSocketHub(
                 new { deviceId = conn.CliDeviceId, online = true }));
         }
 
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, conn.DisconnectCts.Token);
+        var writerTask = RunWriterLoopAsync(conn, linkedCts.Token);
+
         var buffer = new byte[4096];
         try
         {
-            while (socket.State == WebSocketState.Open && !context.RequestAborted.IsCancellationRequested)
+            while (acceptedSocket.State == WebSocketState.Open && !linkedCts.Token.IsCancellationRequested)
             {
-                var result = await socket.ReceiveAsync(buffer, context.RequestAborted);
+                var result = await acceptedSocket.ReceiveAsync(buffer, linkedCts.Token);
                 if (result.MessageType == WebSocketMessageType.Close)
                     break;
             }
@@ -100,7 +142,10 @@ public sealed class WebSocketHub(
         finally
         {
             _connections.TryRemove(connId, out _);
-            conn.SendLock.Dispose();
+            conn.SendChannel.Writer.TryComplete();
+            await linkedCts.CancelAsync();
+
+            try { await writerTask; } catch { }
 
             if (conn.CliDeviceId.HasValue)
             {
@@ -112,11 +157,14 @@ public sealed class WebSocketHub(
                     new { deviceId = conn.CliDeviceId, online = IsDeviceConnected(conn.CliDeviceId.Value) }));
             }
 
-            if (socket.State == WebSocketState.Open || socket.State == WebSocketState.CloseReceived)
+            if (acceptedSocket.State == WebSocketState.Open || acceptedSocket.State == WebSocketState.CloseReceived)
             {
-                try { await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Closed", CancellationToken.None); }
+                using var closeCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                try { await acceptedSocket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Closed", closeCts.Token); }
                 catch { }
             }
+
+            conn.DisconnectCts.Dispose();
         }
     }
 
@@ -129,7 +177,7 @@ public sealed class WebSocketHub(
             .Select(d => d.Id)
             .ToListAsync();
 
-        foreach (var conn in _connections.Values.Where(c => c.UserId == userId && !c.IsAdmin))
+        foreach (var conn in _connections.Values.Where(c => c.UserId == userId && !c.IsAdmin && !c.CliDeviceId.HasValue))
         {
             lock (conn.OwnedDeviceIds)
             {
@@ -139,9 +187,22 @@ public sealed class WebSocketHub(
         }
     }
 
-    public async Task PublishAsync(RealtimeEvent evt, CancellationToken cancellationToken = default)
+    public async Task DisconnectUserAsync(Guid userId)
     {
-        if (_connections.IsEmpty) return;
+        var targets = _connections.Values
+            .Where(c => c.UserId == userId && !c.CliDeviceId.HasValue)
+            .ToList();
+
+        foreach (var conn in targets)
+        {
+            conn.SendChannel.Writer.TryComplete();
+            try { await conn.DisconnectCts.CancelAsync(); } catch { }
+        }
+    }
+
+    public Task PublishAsync(RealtimeEvent evt, CancellationToken cancellationToken = default)
+    {
+        if (_connections.IsEmpty) return Task.CompletedTask;
 
         var payloadBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
         {
@@ -152,23 +213,24 @@ public sealed class WebSocketHub(
             payload = evt.Payload
         }, JsonOptions));
 
+        var msg = new WsOutgoingMessage(payloadBytes, CloseAfter: false);
         foreach (var conn in _connections.Values)
         {
-            if (conn.Socket.State != WebSocketState.Open) continue;
+            if (conn.Socket?.State != WebSocketState.Open) continue;
             if (!ShouldDeliver(conn, evt)) continue;
 
-            _ = SendBytesAsync(conn, payloadBytes, closeAfter: false);
+            conn.SendChannel.Writer.TryWrite(msg);
         }
-        await Task.CompletedTask;
+        return Task.CompletedTask;
     }
 
-    public async Task<bool> SendCommandToDeviceAsync(Guid deviceId, string commandType, object payload, CancellationToken cancellationToken = default)
+    public Task<bool> SendCommandToDeviceAsync(Guid deviceId, string commandType, object payload, CancellationToken cancellationToken = default)
     {
         var targets = _connections.Values
-            .Where(c => c.CliDeviceId == deviceId && c.Socket.State == WebSocketState.Open)
+            .Where(c => c.CliDeviceId == deviceId && c.Socket?.State == WebSocketState.Open)
             .ToList();
 
-        if (targets.Count == 0) return false;
+        if (targets.Count == 0) return Task.FromResult(false);
 
         var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
         {
@@ -180,11 +242,64 @@ public sealed class WebSocketHub(
         }, JsonOptions));
 
         bool closeAfter = commandType == "command.revoke";
+        var msg = new WsOutgoingMessage(bytes, closeAfter);
         foreach (var target in targets)
         {
-            await SendBytesAsync(target, bytes, closeAfter);
+            target.SendChannel.Writer.TryWrite(msg);
         }
-        return true;
+        return Task.FromResult(true);
+    }
+
+    private async Task RunWriterLoopAsync(WsConnection conn, CancellationToken ct)
+    {
+        try
+        {
+            await foreach (var msg in conn.SendChannel.Reader.ReadAllAsync(ct))
+            {
+                if (conn.Socket is null || conn.Socket.State != WebSocketState.Open)
+                    break;
+
+                await conn.Socket.SendAsync(msg.Bytes, WebSocketMessageType.Text, true, ct);
+                if (msg.CloseAfter)
+                {
+                    conn.SendChannel.Writer.TryComplete();
+                    using var closeCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    try { await conn.Socket.CloseOutputAsync(WebSocketCloseStatus.PolicyViolation, "Revoked", closeCts.Token); }
+                    catch { }
+                    try { await conn.DisconnectCts.CancelAsync(); }
+                    catch { }
+                    break;
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (WebSocketException) { }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "WebSocket writer failed for {ConnId}", conn.ConnectionId);
+        }
+    }
+
+    private bool TryAddConnectionWithLimit(WsConnection conn)
+    {
+        lock (_slotLock)
+        {
+            if (conn.CliDeviceId.HasValue)
+            {
+                int count = _connections.Values.Count(c => c.CliDeviceId == conn.CliDeviceId.Value);
+                if (count >= MaxConnectionsPerCliDevice)
+                    return false;
+            }
+            else if (conn.UserId.HasValue)
+            {
+                int count = _connections.Values.Count(c => c.UserId == conn.UserId.Value && !c.CliDeviceId.HasValue);
+                if (count >= MaxConnectionsPerUser)
+                    return false;
+            }
+
+            _connections[conn.ConnectionId] = conn;
+            return true;
+        }
     }
 
     private static bool ShouldDeliver(WsConnection conn, RealtimeEvent evt)
@@ -214,35 +329,13 @@ public sealed class WebSocketHub(
         return false;
     }
 
-    private async Task SendBytesAsync(WsConnection conn, byte[] bytes, bool closeAfter)
-    {
-        if (conn.Socket.State != WebSocketState.Open) return;
-        try
-        {
-            await conn.SendLock.WaitAsync();
-            if (conn.Socket.State != WebSocketState.Open) return;
-
-            await conn.Socket.SendAsync(bytes, WebSocketMessageType.Text, true, CancellationToken.None);
-            if (closeAfter)
-            {
-                await conn.Socket.CloseAsync(WebSocketCloseStatus.PolicyViolation, "Revoked", CancellationToken.None);
-            }
-        }
-        catch (Exception ex)
-        {
-            logger.LogDebug(ex, "WebSocket send failed for {ConnId}", conn.ConnectionId);
-        }
-        finally
-        {
-            try { conn.SendLock.Release(); } catch (ObjectDisposedException) { }
-        }
-    }
-
     private async Task<(bool IsAdmin, Guid? UserId, Guid? CliDeviceId, HashSet<Guid> OwnedDeviceIds)?> AuthenticateAsync(HttpContext context)
     {
-        // 1. CLI Device Token (Header or Query)
-        var rawDeviceToken = context.Request.Headers["X-Device-Token"].FirstOrDefault()
-            ?? context.Request.Query["device_token"].FirstOrDefault();
+        // 1. CLI Device Token (Header preferred; query string only if explicitly opted in)
+        var rawDeviceToken = context.Request.Headers["X-Device-Token"].FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(rawDeviceToken) && _allowQueryToken)
+            rawDeviceToken = context.Request.Query["device_token"].FirstOrDefault();
+
         if (!string.IsNullOrWhiteSpace(rawDeviceToken))
         {
             using var scope = scopeFactory.CreateScope();
@@ -252,12 +345,13 @@ public sealed class WebSocketHub(
             return (false, deviceToken.Device.OwnerUserId, deviceToken.DeviceId, [deviceToken.DeviceId]);
         }
 
-        // 2. Bearer JWT (Header or Query)
+        // 2. Bearer JWT (Header preferred; query string only if explicitly opted in)
         string? rawJwt = null;
         var authHeader = context.Request.Headers.Authorization.FirstOrDefault();
         if (!string.IsNullOrWhiteSpace(authHeader) && authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
             rawJwt = authHeader["Bearer ".Length..].Trim();
-        rawJwt ??= context.Request.Query["access_token"].FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(rawJwt) && _allowQueryToken)
+            rawJwt = context.Request.Query["access_token"].FirstOrDefault();
 
         if (!string.IsNullOrWhiteSpace(rawJwt))
         {
@@ -266,14 +360,40 @@ public sealed class WebSocketHub(
             return await BuildUserConnectionInfoAsync(principal);
         }
 
-        // 3. Admin Cookie Auth
+        // 3. Admin Cookie Auth (enforce Origin header matches Host to prevent CSWSH)
         var cookieResult = await context.AuthenticateAsync("AdminCookie");
         if (cookieResult.Succeeded && cookieResult.Principal is not null)
         {
+            if (!IsSameOriginRequest(context.Request))
+            {
+                logger.LogWarning("Rejected cross-origin cookie-authenticated WebSocket upgrade from Origin '{Origin}'.",
+                    context.Request.Headers.Origin.ToString());
+                return null;
+            }
             return await BuildUserConnectionInfoAsync(cookieResult.Principal);
         }
 
         return null;
+    }
+
+    private static bool IsSameOriginRequest(HttpRequest request)
+    {
+        var origin = request.Headers.Origin.FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(origin))
+            return false;
+
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var originUri))
+            return false;
+
+        if (!string.Equals(originUri.Scheme, request.Scheme, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (!string.Equals(originUri.Host, request.Host.Host, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        int expectedPort = request.Host.Port
+            ?? (string.Equals(request.Scheme, "https", StringComparison.OrdinalIgnoreCase) ? 443 : 80);
+        return originUri.Port == expectedPort;
     }
 
     private async Task<(bool IsAdmin, Guid? UserId, Guid? CliDeviceId, HashSet<Guid> OwnedDeviceIds)?> BuildUserConnectionInfoAsync(ClaimsPrincipal principal)
@@ -282,12 +402,20 @@ public sealed class WebSocketHub(
         if (!Guid.TryParse(userIdStr, out var userId))
             return null;
 
-        bool isAdmin = principal.IsInRole(nameof(UserRole.Admin));
+        using var scope = scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var user = await db.Users.AsNoTracking()
+            .Where(u => u.Id == userId)
+            .Select(u => new { u.IsActive, u.Role })
+            .FirstOrDefaultAsync();
+
+        if (user is null || !user.IsActive)
+            return null;
+
+        bool isAdmin = user.Role == UserRole.Admin;
         var owned = new HashSet<Guid>();
         if (!isAdmin)
         {
-            using var scope = scopeFactory.CreateScope();
-            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             var ids = await db.Devices.AsNoTracking()
                 .Where(d => d.OwnerUserId == userId)
                 .Select(d => d.Id)

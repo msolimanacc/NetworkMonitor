@@ -27,7 +27,7 @@ Android and iOS allow only **one active VPN tunnel** at a time, and iOS caps `NE
 - `lib/models/api_models.dart` — Typed camelCase DTOs matching `docs/api-contract.md`
 - `lib/services/token_storage.dart` — `TokenStorage` interface, `SecureTokenStorage` (Android Keystore / iOS Keychain + `SharedPreferences`), and `InMemoryTokenStorage`
 - `lib/services/api_client.dart` — Full `/api/v1/*` REST client with single-flight JWT refresh retry on `401` and explicit `201` / `202` / `403` handling for `POST /api/v1/rules`
-- `lib/services/realtime_service.dart` — `/ws/events?access_token=...` WebSocket client with exponential backoff and `pause()` / `resume()` hooks
+- `lib/services/realtime_service.dart` — `/ws/events` WebSocket client with `Authorization: Bearer` header auth, exponential backoff + jitter, and `pause()` / `resume()` hooks
 - `lib/state/app_controller.dart` — `ChangeNotifier` managing auth, capped 200-item feed, devices, rules, presets, and `/api/v1/health`
 - `lib/screens/` — `LoginScreen`, `HomeShell`, `LiveFeedScreen`, `DevicesScreen`, `RulesScreen`, `SettingsScreen`
 - `lib/theme/noc_theme.dart` — Lightweight Material 3 dark NOC theme (no blur/backdrop filters)
@@ -39,7 +39,8 @@ Android and iOS allow only **one active VPN tunnel** at a time, and iOS caps `NE
 ### Prerequisites
 - Flutter stable SDK (`ghcr.io/cirruslabs/flutter:stable` works with zero host setup)
 - Android `minSdk = 24` (Android 7.0+) configured in `android/app/build.gradle(.kts)`
-- Local HTTP/HTTPS LAN & NetBird networking allowed via `android/app/src/main/res/xml/network_security_config.xml`
+- Release builds enforce HTTPS/WSS via `android/app/src/main/res/xml/network_security_config.xml` (`cleartextTrafficPermitted="false"`); debug builds override this in `android/app/src/debug/res/xml/network_security_config.xml`
+- Release signing reads `android/key.properties` or `NETMON_KEYSTORE_*` environment variables (never falls back to the debug keystore)
 
 ### Commands (local Flutter or Docker)
 
@@ -81,7 +82,7 @@ iOS and iPadOS builds and code signing require **macOS + Xcode** (either a local
 
 Platform settings already configured:
 - Deployment target: **iOS 13.0** (`ios/Runner.xcodeproj/project.pbxproj` / `ios/Podfile`)
-- Local LAN / NetBird networking: `NSAppTransportSecurity -> NSAllowsLocalNetworking = true` in `ios/Runner/Info.plist`
+- Local LAN networking: `NSAppTransportSecurity -> NSAllowsLocalNetworking = true` in `ios/Runner/Info.plist` (note: Apple excludes CGNAT `100.64.0.0/10` from `NSAllowsLocalNetworking`, so NetBird remote deployments should use HTTPS/WSS with a trusted certificate)
 - Full iPad orientations in `UISupportedInterfaceOrientations~ipad`
 
 ### On macOS

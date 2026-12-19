@@ -33,6 +33,14 @@ mobile-flutter/.flutter-plugins*
 mobile-flutter/ios/Pods/
 mobile-flutter/android/.gradle/
 
+# Certificates & private keys
+*.pem
+*.key
+*.pfx
+*.p12
+*.jks
+*.keystore
+
 # OS & misc
 .DS_Store
 Thumbs.db

@@ -12,7 +12,8 @@ namespace NetworkMonitor.Web.Controllers.Admin;
 [Authorize(AuthenticationSchemes = "AdminCookie", Roles = "Admin")]
 public sealed class SetupKeysController(
     AppDbContext db,
-    SetupKeyService setupKeyService) : Controller
+    SetupKeyService setupKeyService,
+    IConfiguration configuration) : Controller
 {
     public async Task<IActionResult> Index(CancellationToken ct)
     {
@@ -57,9 +58,12 @@ public sealed class SetupKeysController(
         db.SetupKeys.Add(created.Entity);
         await db.SaveChangesAsync(ct);
 
+        var configuredUrl = configuration["Server:PublicUrl"];
         TempData["NewSetupKey"] = created.RawKey;
         TempData["NewSetupKeyName"] = created.Entity.Name;
-        TempData["ServerUrl"] = $"{Request.Scheme}://{Request.Host}";
+        TempData["ServerUrl"] = !string.IsNullOrWhiteSpace(configuredUrl)
+            ? configuredUrl.Trim().TrimEnd('/')
+            : $"{Request.Scheme}://{Request.Host}";
         return RedirectToAction(nameof(Index));
     }
 

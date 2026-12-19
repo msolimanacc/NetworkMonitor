@@ -8,8 +8,9 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 
-/// Built-in public DoH resolver IPv4 addresses blocked on port 443 (TCP/UDP).
+/// Built-in public DoH resolver IPv4 & IPv6 addresses blocked on port 443 (TCP/UDP).
 pub const PUBLIC_DOH_IPS: &[&str] = &[
+    // IPv4
     "1.1.1.1",
     "1.0.0.1",
     "8.8.8.8",
@@ -18,6 +19,15 @@ pub const PUBLIC_DOH_IPS: &[&str] = &[
     "149.112.112.112",
     "208.67.222.222",
     "208.67.220.220",
+    // IPv6
+    "2606:4700:4700::1111",
+    "2606:4700:4700::1001",
+    "2001:4860:4860::8888",
+    "2001:4860:4860::8844",
+    "2620:fe::fe",
+    "2620:fe::9",
+    "2620:119:35::35",
+    "2620:119:53::53",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,7 +96,32 @@ pub fn default_platform_driver() -> Box<dyn FirewallDriver> {
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
-        Box::new(MockFirewallDriver::new())
+        Box::new(UnsupportedFirewallDriver)
+    }
+}
+
+pub struct UnsupportedFirewallDriver;
+
+impl FirewallDriver for UnsupportedFirewallDriver {
+    fn backend_name(&self) -> &'static str {
+        "unsupported"
+    }
+
+    fn apply(&self, _cfg: &FirewallConfig) -> Result<()> {
+        anyhow::bail!("No native firewall backend is available for this operating system")
+    }
+
+    fn rollback(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn status(&self) -> FirewallStatus {
+        FirewallStatus {
+            active: false,
+            dns_locked: false,
+            backend: "unsupported".to_string(),
+            last_error: Some("Unsupported platform".to_string()),
+        }
     }
 }
 
@@ -110,19 +145,19 @@ impl MockFirewallDriver {
     }
 
     pub fn apply_count(&self) -> usize {
-        self.state.lock().unwrap().apply_count
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).apply_count
     }
 
     pub fn rollback_count(&self) -> usize {
-        self.state.lock().unwrap().rollback_count
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).rollback_count
     }
 
     pub fn last_config(&self) -> Option<FirewallConfig> {
-        self.state.lock().unwrap().last_config.clone()
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).last_config.clone()
     }
 
     pub fn is_active(&self) -> bool {
-        self.state.lock().unwrap().active
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).active
     }
 }
 
@@ -132,7 +167,7 @@ impl FirewallDriver for MockFirewallDriver {
     }
 
     fn apply(&self, cfg: &FirewallConfig) -> Result<()> {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.active = true;
         st.apply_count += 1;
         st.last_config = Some(cfg.clone());
@@ -141,7 +176,7 @@ impl FirewallDriver for MockFirewallDriver {
     }
 
     fn rollback(&self) -> Result<()> {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.active = false;
         st.rollback_count += 1;
         st.last_error = None;
@@ -149,7 +184,7 @@ impl FirewallDriver for MockFirewallDriver {
     }
 
     fn status(&self) -> FirewallStatus {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         FirewallStatus {
             active: st.active,
             dns_locked: st.active,

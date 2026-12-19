@@ -1,8 +1,11 @@
+use std::net::IpAddr;
+use std::str::FromStr;
 use std::time::Duration;
 
-use reqwest::{Client, Response, StatusCode};
+use reqwest::{redirect::Policy, Client, Response, StatusCode};
 use serde::de::DeserializeOwned;
 use thiserror::Error;
+use url::Url;
 use uuid::Uuid;
 
 use crate::models::*;
@@ -50,35 +53,95 @@ pub enum CreateRuleOutcome {
     PendingApproval(ApprovalRequestDto),
 }
 
+/// Returns true if the URL host is strictly loopback (`localhost`, `127.0.0.1`, `::1`).
+pub fn is_loopback_host(url: &Url) -> bool {
+    match url.host_str() {
+        Some(h) if h.eq_ignore_ascii_case("localhost") => true,
+        Some(h) => {
+            let trimmed = h.trim_start_matches('[').trim_end_matches(']');
+            IpAddr::from_str(trimmed)
+                .map(|ip| ip.is_loopback())
+                .unwrap_or(false)
+        }
+        None => false,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ApiClient {
     base_url: String,
+    allow_insecure_http: bool,
     http: Client,
 }
 
 impl ApiClient {
     pub fn new(base_url: impl Into<String>) -> Result<Self, ApiError> {
+        Self::new_with_options(base_url, false)
+    }
+
+    pub fn new_with_options(
+        base_url: impl Into<String>,
+        allow_insecure_http: bool,
+    ) -> Result<Self, ApiError> {
         let raw = base_url.into();
-        let trimmed = raw.trim().trim_end_matches('/').to_string();
-        if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
-            return Err(ApiError::InvalidUrl(format!(
-                "URL must start with http:// or https:// (got '{raw}')"
-            )));
+        let parsed = Url::parse(raw.trim())
+            .map_err(|e| ApiError::InvalidUrl(format!("invalid URL '{raw}': {e}")))?;
+
+        match parsed.scheme() {
+            "https" => {}
+            "http" => {
+                if !is_loopback_host(&parsed) && !allow_insecure_http {
+                    return Err(ApiError::InvalidUrl(
+                        "Plaintext http:// to non-loopback hosts is refused by default. Use https:// or explicitly pass allow_insecure_http.".to_string(),
+                    ));
+                }
+                if !is_loopback_host(&parsed) {
+                    tracing::warn!(url = %parsed, "Allowing insecure plaintext HTTP transport (credentials/commands are NOT encrypted by TLS)");
+                }
+            }
+            other => {
+                return Err(ApiError::InvalidUrl(format!(
+                    "URL scheme must be https or http (got '{other}')"
+                )));
+            }
         }
 
+        if parsed.host_str().is_none() {
+            return Err(ApiError::InvalidUrl("URL must include a host".to_string()));
+        }
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            return Err(ApiError::InvalidUrl(
+                "URL must not contain embedded user credentials".to_string(),
+            ));
+        }
+        if parsed.query().is_some() || parsed.fragment().is_some() {
+            return Err(ApiError::InvalidUrl(
+                "Base server URL must not contain query parameters or fragments".to_string(),
+            ));
+        }
+
+        let normalized = parsed.as_str().trim_end_matches('/').to_string();
+
+        // Disable automatic redirects so custom sensitive headers (e.g., X-Device-Token) can never leak cross-origin
         let http = Client::builder()
+            .redirect(Policy::none())
             .timeout(Duration::from_secs(15))
             .connect_timeout(Duration::from_secs(5))
             .build()?;
 
         Ok(Self {
-            base_url: trimmed,
+            base_url: normalized,
+            allow_insecure_http,
             http,
         })
     }
 
     pub fn base_url(&self) -> &str {
         &self.base_url
+    }
+
+    pub fn allow_insecure_http(&self) -> bool {
+        self.allow_insecure_http
     }
 
     fn endpoint(&self, path: &str) -> String {
@@ -88,7 +151,11 @@ impl ApiClient {
     // --- 1. Health ---
 
     pub async fn health(&self) -> Result<HealthResponse, ApiError> {
-        let res = self.http.get(self.endpoint("/api/v1/health")).send().await?;
+        let res = self
+            .http
+            .get(self.endpoint("/api/v1/health"))
+            .send()
+            .await?;
         decode_json(res).await
     }
 
@@ -214,13 +281,13 @@ impl ApiClient {
             StatusCode::CREATED | StatusCode::OK => {
                 let body = res.text().await?;
                 let rule: DnsRuleDto = serde_json::from_str(&body)
-                    .map_err(|e| ApiError::Decode(format!("{e}: {body}")))?;
+                    .map_err(|e| ApiError::Decode(format!("{e}: {}", truncate_body(&body))))?;
                 Ok(CreateRuleOutcome::Created(rule))
             }
             StatusCode::ACCEPTED => {
                 let body = res.text().await?;
                 let approval: ApprovalRequestDto = serde_json::from_str(&body)
-                    .map_err(|e| ApiError::Decode(format!("{e}: {body}")))?;
+                    .map_err(|e| ApiError::Decode(format!("{e}: {}", truncate_body(&body))))?;
                 Ok(CreateRuleOutcome::PendingApproval(approval))
             }
             _ => Err(extract_error(res).await),
@@ -257,9 +324,15 @@ impl ApiClient {
         preset_key: &str,
         req: &TogglePresetRequest,
     ) -> Result<TogglePresetResponse, ApiError> {
+        let mut url = Url::parse(&self.base_url)
+            .map_err(|e| ApiError::InvalidUrl(e.to_string()))?;
+        url.path_segments_mut()
+            .map_err(|_| ApiError::InvalidUrl("URL cannot be a base".to_string()))?
+            .extend(["api", "v1", "presets", preset_key, "toggle"]);
+
         let res = self
             .http
-            .post(self.endpoint(&format!("/api/v1/presets/{preset_key}/toggle")))
+            .post(url)
             .bearer_auth(bearer_token)
             .json(req)
             .send()
@@ -332,6 +405,19 @@ impl ApiClient {
     }
 }
 
+fn truncate_body(body: &str) -> String {
+    const MAX: usize = 512;
+    if body.len() <= MAX {
+        body.to_string()
+    } else {
+        let mut end = MAX;
+        while !body.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}... (truncated)", &body[..end])
+    }
+}
+
 async fn ensure_success(res: Response) -> Result<Response, ApiError> {
     if res.status().is_success() {
         Ok(res)
@@ -343,7 +429,8 @@ async fn ensure_success(res: Response) -> Result<Response, ApiError> {
 async fn decode_json<T: DeserializeOwned>(res: Response) -> Result<T, ApiError> {
     let res = ensure_success(res).await?;
     let body = res.text().await?;
-    serde_json::from_str(&body).map_err(|e| ApiError::Decode(format!("{e}: {body}")))
+    serde_json::from_str(&body)
+        .map_err(|e| ApiError::Decode(format!("{e}: {}", truncate_body(&body))))
 }
 
 async fn extract_error(res: Response) -> ApiError {
@@ -364,7 +451,7 @@ async fn extract_error(res: Response) -> ApiError {
                     .unwrap_or("request failed")
                     .to_string()
             } else {
-                body
+                truncate_body(&body)
             }
         });
     ApiError::Http { status, message }

@@ -27,8 +27,9 @@ enum RuleAction {
 
   static RuleAction parse(Object? raw) {
     final s = raw?.toString().toLowerCase() ?? '';
-    if (s == 'deny' || s == '1' || s == 'block') return RuleAction.deny;
-    return RuleAction.allow;
+    if (s == 'allow' || s == '0') return RuleAction.allow;
+    // Fail safe: unrecognized actions render as Deny
+    return RuleAction.deny;
   }
 }
 
@@ -300,7 +301,8 @@ class DeviceDto {
     final seen = lastSeenUtc;
     if (seen == null) return false;
     final now = (nowUtc ?? DateTime.now().toUtc());
-    return now.difference(seen).inSeconds.abs() <= 120;
+    final diffSeconds = now.difference(seen).inSeconds;
+    return diffSeconds >= -30 && diffSeconds <= 120;
   }
 
   DeviceDto copyWith({
@@ -450,6 +452,8 @@ class DnsRuleDto {
     this.scope = RuleScope.device,
     this.deviceId,
     this.userId,
+    this.createdByUserId,
+    this.canDelete,
     this.presetKey,
     this.expiresAtUtc,
     this.note,
@@ -464,6 +468,8 @@ class DnsRuleDto {
   final RuleScope scope;
   final String? deviceId;
   final String? userId;
+  final String? createdByUserId;
+  final bool? canDelete;
   final String? presetKey;
   final DateTime? expiresAtUtc;
   final String? note;
@@ -475,9 +481,11 @@ class DnsRuleDto {
 
   bool canBeDeletedBy(UserProfile? user) {
     if (user == null) return false;
+    if (canDelete != null) return canDelete!;
     if (user.isAdmin) return true;
     if (scope.isGlobal) return false;
-    return userId == null || userId == user.id || scope == RuleScope.device;
+    // Fail closed when server ownership metadata is absent
+    return createdByUserId != null && createdByUserId == user.id;
   }
 
   factory DnsRuleDto.fromJson(Map<String, dynamic> json) {
@@ -489,6 +497,10 @@ class DnsRuleDto {
       scope: RuleScope.parse(json['scope']),
       deviceId: json['deviceId']?.toString(),
       userId: json['userId']?.toString(),
+      createdByUserId: json['createdByUserId']?.toString(),
+      canDelete: json.containsKey('canDelete') && json['canDelete'] != null
+          ? _parseBool(json['canDelete'])
+          : null,
       presetKey: json['presetKey']?.toString(),
       expiresAtUtc: _parseDate(json['expiresAtUtc']),
       note: json['note']?.toString(),

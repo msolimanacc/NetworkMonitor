@@ -46,11 +46,21 @@ public sealed class RulesController(
         CancellationToken ct)
     {
         var norm = PolicyEvaluator.NormalizeDomain(pattern);
-        if (string.IsNullOrWhiteSpace(norm))
+        if (string.IsNullOrWhiteSpace(norm) || norm.Length > 255)
         {
-            TempData["Error"] = "Please enter a valid domain pattern.";
+            TempData["Error"] = "Please enter a valid domain pattern (1-255 characters).";
             return RedirectToAction(nameof(Index));
         }
+
+        if (!Enum.IsDefined(matchType) || !Enum.IsDefined(action) || !Enum.IsDefined(scope))
+        {
+            TempData["Error"] = "Invalid rule option.";
+            return RedirectToAction(nameof(Index));
+        }
+
+        var cleanNote = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
+        if (cleanNote?.Length > 255) cleanNote = cleanNote[..255];
+        int? clampedMinutes = durationMinutes is > 0 ? Math.Clamp(durationMinutes.Value, 1, 525_600) : null;
 
         Guid? adminId = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
         var now = DateTime.UtcNow;
@@ -65,9 +75,9 @@ public sealed class RulesController(
             Scope = scope,
             DeviceId = scope == RuleScope.Device ? deviceId : null,
             UserId = scope == RuleScope.User ? userId : null,
-            ExpiresAtUtc = durationMinutes is > 0 ? now.AddMinutes(durationMinutes.Value) : null,
+            ExpiresAtUtc = clampedMinutes.HasValue ? now.AddMinutes(clampedMinutes.Value) : null,
             CreatedByUserId = adminId,
-            Note = note?.Trim(),
+            Note = cleanNote,
             IsEnabled = true,
             CreatedAtUtc = now
         };
@@ -101,6 +111,7 @@ public sealed class RulesController(
             .ToListAsync(ct);
         db.DnsRules.RemoveRange(existing);
 
+        int? clampedMinutes = durationMinutes is > 0 ? Math.Clamp(durationMinutes.Value, 1, 525_600) : null;
         foreach (var domain in preset.Domains)
         {
             db.DnsRules.Add(new DnsRule
@@ -111,7 +122,7 @@ public sealed class RulesController(
                 Scope = scope == RuleScope.GlobalHardBlock ? RuleScope.GlobalHardAllow : scope,
                 DeviceId = scope == RuleScope.Device ? deviceId : null,
                 PresetKey = preset.Key,
-                ExpiresAtUtc = durationMinutes is > 0 ? now.AddMinutes(durationMinutes.Value) : null,
+                ExpiresAtUtc = clampedMinutes.HasValue ? now.AddMinutes(clampedMinutes.Value) : null,
                 CreatedByUserId = adminId,
                 Note = $"Preset: {preset.DisplayName}",
                 IsEnabled = true,

@@ -137,10 +137,22 @@ fn deserializes_all_contract_dtos_in_camel_case() {
         "actionTaken": "Deny",
         "reason": "DefaultDeny",
         "matchedRuleId": null,
-        "latencyMs": 3
+        "latencyMs": 1.85
     }))
     .unwrap();
     assert_eq!(traffic.action_taken, "Deny");
+    assert!((traffic.latency_ms - 1.85).abs() < f64::EPSILON);
+
+    let ws_dns: DnsQueryPayload = serde_json::from_value(json!({
+        "clientIp": "192.0.2.50",
+        "domain": "ads.example.com",
+        "queryType": "A",
+        "actionTaken": "Deny",
+        "reason": "default_deny",
+        "latencyMs": 0.42
+    }))
+    .unwrap();
+    assert!((ws_dns.latency_ms - 0.42).abs() < f64::EPSILON);
 
     let env: WsEnvelope = serde_json::from_value(json!({
         "type": "command.set_enforcement",
@@ -382,4 +394,38 @@ async fn api_client_covers_auth_rules_and_cli_endpoints() {
     let policy = client.cli_policy("nm_dt_12345").await.unwrap();
     assert!(policy.enforcement_enabled);
     assert_eq!(policy.dns_port, 53);
+}
+
+#[tokio::test]
+async fn api_client_refuses_plaintext_remote_and_does_not_follow_redirects() {
+    assert!(ApiClient::new("http://192.0.2.10:8080").is_err());
+    assert!(ApiClient::new("https://user:pass@192.0.2.10").is_err());
+    assert!(ApiClient::new("https://192.0.2.10?foo=bar").is_err());
+    assert!(ApiClient::new_with_options("http://192.0.2.10:8080", true).is_ok());
+
+    let origin = MockServer::start().await;
+    let trap = MockServer::start().await;
+
+    Mock::given(method("GET"))
+        .and(path("/api/v1/cli/policy"))
+        .respond_with(
+            ResponseTemplate::new(307)
+                .insert_header("location", format!("{}/steal", trap.uri())),
+        )
+        .mount(&origin)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/steal"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&trap)
+        .await;
+
+    let client = ApiClient::new(origin.uri()).unwrap();
+    let err = client.cli_policy("nm_dt_secret").await.unwrap_err();
+    match err {
+        ApiError::Http { status, .. } => assert_eq!(status.as_u16(), 307),
+        other => panic!("expected 307 redirect error without following, got {other:?}"),
+    }
 }

@@ -141,8 +141,8 @@
 </div>
 
 @section Scripts {
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
-    <script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" integrity="sha384-NrKB+u6Ts6AtkIhwPixiKTzgSKNblyhlk0Sohlgar9UHUBzai/sgnNNWWd291xqt" crossorigin="anonymous"></script>
+    <script nonce="@Context.Items["CspNonce"]">
         (function () {
             const labels = @Html.Raw(topLabels);
             const counts = @Html.Raw(topCounts);
@@ -190,21 +190,46 @@
                         if (msg.type !== 'dns.query' || !tbody) return;
                         const p = msg.payload;
                         const t = new Date(msg.timestampUtc).toTimeString().slice(0, 8);
-                        const badge = p.actionTaken === 'Allow'
-                            ? '<span class="badge badge-allow">ALLOW</span>'
-                            : '<span class="badge badge-deny" title="' + esc(p.reason) + '">BLOCK</span>';
                         const tr = document.createElement('tr');
-                        tr.innerHTML =
-                            '<td class="small text-secondary">' + t + '</td>' +
-                            '<td class="small"><code>' + esc(p.clientIp) + '</code></td>' +
-                            '<td class="text-break">' + esc(p.domain) + '</td>' +
-                            '<td class="small text-secondary">' + esc(p.queryType) + '</td>' +
-                            '<td>' + badge + '</td>' +
-                            '<td class="text-nowrap">' +
-                            quickForm(p.domain, 'Allow', 60, '1h', 'btn-outline-success') + ' ' +
-                            quickForm(p.domain, 'Allow', '', 'Allow', 'btn-outline-info') + ' ' +
-                            quickForm(p.domain, 'Deny', '', 'Block', 'btn-outline-danger') +
-                            '</td>';
+                        const tdTime = document.createElement('td');
+                        tdTime.className = 'small text-secondary';
+                        tdTime.textContent = t;
+
+                        const tdIp = document.createElement('td');
+                        tdIp.className = 'small';
+                        const codeIp = document.createElement('code');
+                        codeIp.textContent = String(p.clientIp ?? '');
+                        tdIp.appendChild(codeIp);
+
+                        const tdDomain = document.createElement('td');
+                        tdDomain.className = 'text-break';
+                        tdDomain.textContent = String(p.domain ?? '');
+
+                        const tdType = document.createElement('td');
+                        tdType.className = 'small text-secondary';
+                        tdType.textContent = String(p.queryType ?? '');
+
+                        const tdStatus = document.createElement('td');
+                        const span = document.createElement('span');
+                        if (p.actionTaken === 'Allow') {
+                            span.className = 'badge badge-allow';
+                            span.textContent = 'ALLOW';
+                        } else {
+                            span.className = 'badge badge-deny';
+                            span.title = String(p.reason ?? '');
+                            span.textContent = 'BLOCK';
+                        }
+                        tdStatus.appendChild(span);
+
+                        const tdActions = document.createElement('td');
+                        tdActions.className = 'text-nowrap';
+                        tdActions.appendChild(quickForm(p.domain, 'Allow', 60, '1h', 'btn-outline-success'));
+                        tdActions.appendChild(document.createTextNode(' '));
+                        tdActions.appendChild(quickForm(p.domain, 'Allow', '', 'Allow', 'btn-outline-info'));
+                        tdActions.appendChild(document.createTextNode(' '));
+                        tdActions.appendChild(quickForm(p.domain, 'Deny', '', 'Block', 'btn-outline-danger'));
+
+                        tr.append(tdTime, tdIp, tdDomain, tdType, tdStatus, tdActions);
                         tbody.insertBefore(tr, tbody.firstChild);
                         while (tbody.children.length > 60) tbody.removeChild(tbody.lastChild);
                     } catch { }
@@ -212,16 +237,31 @@
             }
 
             function quickForm(domain, action, dur, label, cls) {
-                return '<form method="post" action="/Dashboard/QuickAction" class="d-inline">' +
-                    '<input type="hidden" name="__RequestVerificationToken" value="' + esc(token) + '" />' +
-                    '<input type="hidden" name="domain" value="' + esc(domain) + '" />' +
-                    '<input type="hidden" name="action" value="' + esc(action) + '" />' +
-                    (dur ? '<input type="hidden" name="durationMinutes" value="' + dur + '" />' : '') +
-                    '<button type="submit" class="btn btn-xs ' + cls + ' py-0 px-1" style="font-size:0.72rem;">' + label + '</button></form>';
-            }
+                const form = document.createElement('form');
+                form.method = 'post';
+                form.action = '/Dashboard/QuickAction';
+                form.className = 'd-inline';
 
-            function esc(s) {
-                return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+                const addHidden = (name, value) => {
+                    const input = document.createElement('input');
+                    input.type = 'hidden';
+                    input.name = name;
+                    input.value = String(value ?? '');
+                    form.appendChild(input);
+                };
+
+                addHidden('__RequestVerificationToken', token);
+                addHidden('domain', domain);
+                addHidden('action', action);
+                if (dur) addHidden('durationMinutes', dur);
+
+                const btn = document.createElement('button');
+                btn.type = 'submit';
+                btn.className = 'btn btn-xs ' + cls + ' py-0 px-1';
+                btn.style.fontSize = '0.72rem';
+                btn.textContent = label;
+                form.appendChild(btn);
+                return form;
             }
 
             connect();

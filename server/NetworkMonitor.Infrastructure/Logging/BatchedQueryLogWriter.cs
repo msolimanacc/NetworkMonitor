@@ -65,6 +65,22 @@ public sealed class BatchedQueryLogWriter(
                 batch.Clear();
             }
         }
+
+        // Best-effort flush of remaining buffered logs on graceful shutdown
+        try
+        {
+            _channel.Writer.TryComplete();
+            using var flushCts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            batch.Clear();
+            while (batch.Count < 500 && _channel.Reader.TryRead(out var item))
+                batch.Add(item);
+            if (batch.Count > 0)
+                await FlushAsync(batch, flushCts.Token);
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "Shutdown flush of DNS query logs failed.");
+        }
     }
 
     private async Task FlushAsync(List<DnsQueryLog> batch, CancellationToken ct)
@@ -86,7 +102,7 @@ public sealed class BatchedQueryLogWriter(
             .FirstOrDefaultAsync(s => s.Key == SettingKeys.LogRetentionDays, ct);
 
         int retentionDays = retentionSetting is not null && int.TryParse(retentionSetting.Value, out var days) && days > 0
-            ? days
+            ? Math.Clamp(days, 1, 3650)
             : 30;
 
         var cutoff = DateTime.UtcNow.AddDays(-retentionDays);

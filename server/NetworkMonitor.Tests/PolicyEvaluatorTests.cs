@@ -119,12 +119,22 @@ public sealed class PolicyEvaluatorTests
     }
 
     [Fact]
-    public void DoHCanary_IsBlockedByDefault()
+    public void DoHCanary_IsBlockedByDefault_AndBeatsUserAllow()
     {
-        var snap = MakeSnapshot();
-        var res = PolicyEvaluator.Evaluate(snap, "192.0.2.50", "use-application-dns.net", Now);
-        Assert.Equal(RuleAction.Deny, res.Action);
-        Assert.Equal("doh_canary_blocked", res.Reason);
+        var userAllow = new PolicyRuleEntry(Guid.NewGuid(), "dns.google", DomainMatchType.Wildcard, RuleAction.Allow, RuleScope.User, null, UserId, null, true);
+        var deviceAllow = new PolicyRuleEntry(Guid.NewGuid(), "cloudflare-dns.com", DomainMatchType.Wildcard, RuleAction.Allow, RuleScope.Device, DeviceId, null, null, true);
+        var snap = MakeSnapshot(deviceRules: [deviceAllow], userRules: [userAllow]);
+
+        Assert.Equal("doh_canary_blocked", PolicyEvaluator.Evaluate(snap, "192.0.2.50", "use-application-dns.net", Now).Reason);
+        Assert.Equal("doh_canary_blocked", PolicyEvaluator.Evaluate(snap, "192.0.2.50", "dns.google", Now).Reason);
+        Assert.Equal("doh_canary_blocked", PolicyEvaluator.Evaluate(snap, "192.0.2.50", "cloudflare-dns.com", Now).Reason);
+    }
+
+    [Fact]
+    public void NormalizeDomain_StripsWildcardAndDots()
+    {
+        Assert.Equal("example.com", PolicyEvaluator.NormalizeDomain("  *.Example.COM.  "));
+        Assert.Equal("sub.example.com", PolicyEvaluator.NormalizeDomain(".sub.example.com."));
     }
 
     [Fact]

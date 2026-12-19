@@ -2,32 +2,44 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../models/api_models.dart';
 
-typedef WebSocketChannelFactory = WebSocketChannel Function(Uri uri);
+typedef WebSocketChannelFactory = WebSocketChannel Function(
+  Uri uri, {
+  Map<String, dynamic>? headers,
+});
 
-/// Manages the real-time `/ws/events?access_token=...` WebSocket connection.
-///
-/// Features exponential backoff reconnects and [pause]/[resume] hooks so the
-/// app stops polling while backgrounded on older phones and tablets.
+/// Manages the real-time `/ws/events` WebSocket connection using header-based
+/// bearer authentication (never placing JWTs in URL query strings).
 class RealtimeService {
   RealtimeService({
     WebSocketChannelFactory? channelFactory,
     this.baseBackoff = const Duration(seconds: 1),
     this.maxBackoff = const Duration(seconds: 30),
-  }) : _channelFactory = channelFactory ?? WebSocketChannel.connect;
+    math.Random? random,
+  })  : _channelFactory = channelFactory ?? _defaultChannelFactory,
+        _random = random ?? math.Random();
+
+  static WebSocketChannel _defaultChannelFactory(
+    Uri uri, {
+    Map<String, dynamic>? headers,
+  }) =>
+      IOWebSocketChannel.connect(uri, headers: headers);
 
   final WebSocketChannelFactory _channelFactory;
   final Duration baseBackoff;
   final Duration maxBackoff;
+  final math.Random _random;
 
   final _eventsController = StreamController<WsEnvelope>.broadcast();
   final _connectedController = StreamController<bool>.broadcast();
 
   WebSocketChannel? _channel;
-  StreamSubscription<dynamic>? _subscription;
+  // ignore: cancel_subscriptions
+  StreamSubscription<dynamic>? _subscription; // Cancelled in _closeSocket() called by disconnect()/dispose().
   Timer? _reconnectTimer;
 
   String? _serverUrl;
@@ -37,22 +49,24 @@ class RealtimeService {
   bool _shouldReconnect = false;
   bool _connected = false;
   int _attempt = 0;
+  int _socketGen = 0;
 
   Stream<WsEnvelope> get events => _eventsController.stream;
   Stream<bool> get connectionState => _connectedController.stream;
   bool get isConnected => _connected;
   bool get isPaused => _paused;
 
-  /// Converts an HTTP(S) server base URL into a WS(S) `/ws/events` URI.
-  static Uri buildEventsUri(String serverUrl, String accessToken) {
+  /// Converts an HTTP(S) server base URL into a WS(S) `/ws/events` URI without credentials, query, or fragment.
+  static Uri buildEventsUri(String serverUrl) {
     final trimmed = serverUrl.trim().replaceAll(RegExp(r'/+$'), '');
     final base = Uri.parse(trimmed);
     final scheme = base.scheme == 'https' ? 'wss' : 'ws';
     final pathPrefix = base.path.replaceAll(RegExp(r'/+$'), '');
-    return base.replace(
+    return Uri(
       scheme: scheme,
+      host: base.host,
+      port: base.hasPort ? base.port : null,
       path: '$pathPrefix/ws/events',
-      queryParameters: {'access_token': accessToken},
     );
   }
 
@@ -69,9 +83,16 @@ class RealtimeService {
     }
   }
 
-  /// Updates the bearer token used for subsequent reconnects.
+  /// Updates the bearer token used for subsequent reconnects, and immediately
+  /// resets backoff/reconnects if the socket is currently disconnected.
   void updateToken(String accessToken) {
+    if (_disposed || accessToken.isEmpty) return;
     _accessToken = accessToken;
+    _attempt = 0;
+    if (_shouldReconnect && !_paused && !_connected && _serverUrl != null) {
+      _reconnectTimer?.cancel();
+      _openSocket();
+    }
   }
 
   /// Pauses reconnect loops and closes the active socket while backgrounded.
@@ -97,6 +118,8 @@ class RealtimeService {
     _shouldReconnect = false;
     _reconnectTimer?.cancel();
     _attempt = 0;
+    _serverUrl = null;
+    _accessToken = null;
     _closeSocket();
   }
 
@@ -112,13 +135,18 @@ class RealtimeService {
       return;
     }
 
+    final gen = ++_socketGen;
     try {
-      final uri = buildEventsUri(serverUrl, token);
-      final channel = _channelFactory(uri);
+      final uri = buildEventsUri(serverUrl);
+      final channel = _channelFactory(
+        uri,
+        headers: {'Authorization': 'Bearer $token'},
+      );
       _channel = channel;
 
       _subscription = channel.stream.listen(
         (raw) {
+          if (gen != _socketGen) return;
           if (!_connected) {
             _setConnected(true);
             _attempt = 0;
@@ -126,18 +154,38 @@ class RealtimeService {
           _handleMessage(raw);
         },
         onError: (_) {
+          if (gen != _socketGen) return;
+          _socketGen++;
           _setConnected(false);
           _scheduleReconnect();
         },
         onDone: () {
+          if (gen != _socketGen) return;
+          _socketGen++;
           _setConnected(false);
           _scheduleReconnect();
         },
         cancelOnError: true,
       );
 
-      // Consider socket active once stream is subscribed; errors transition back.
-      _setConnected(true);
+      // Wait for handshake completion before marking connected
+      unawaited(
+        channel.ready.then(
+          (_) {
+            if (gen == _socketGen && !_disposed && !_paused && _shouldReconnect) {
+              _setConnected(true);
+              _attempt = 0;
+            }
+          },
+          onError: (_) {
+            if (gen == _socketGen) {
+              _socketGen++;
+              _setConnected(false);
+              _scheduleReconnect();
+            }
+          },
+        ),
+      );
     } catch (_) {
       _setConnected(false);
       _scheduleReconnect();
@@ -164,10 +212,13 @@ class RealtimeService {
     _reconnectTimer?.cancel();
 
     final multiplier = math.pow(2, math.min(_attempt, 6)).toInt();
-    final delayMs = math.min(
+    final baseMs = math.min(
       baseBackoff.inMilliseconds * multiplier,
       maxBackoff.inMilliseconds,
     );
+    // ±25% randomized jitter to avoid reconnect storms
+    final jitterFactor = 0.75 + (_random.nextDouble() * 0.5);
+    final delayMs = math.max(100, (baseMs * jitterFactor).round());
     _attempt++;
 
     _reconnectTimer = Timer(Duration(milliseconds: delayMs), () {
@@ -178,12 +229,16 @@ class RealtimeService {
   }
 
   void _closeSocket() {
-    _subscription?.cancel();
+    _socketGen++;
+    final sub = _subscription;
     _subscription = null;
+    if (sub != null) {
+      unawaited(sub.cancel());
+    }
     final channel = _channel;
     _channel = null;
     if (channel != null) {
-      unawaited(channel.sink.close());
+      unawaited(channel.sink.close().catchError((_) {}));
     }
     _setConnected(false);
   }
@@ -199,7 +254,7 @@ class RealtimeService {
   void dispose() {
     _disposed = true;
     disconnect();
-    _eventsController.close();
-    _connectedController.close();
+    unawaited(_eventsController.close());
+    unawaited(_connectedController.close());
   }
 }

@@ -10,8 +10,9 @@ enum FeedFilter { all, blocked, allowed }
 
 /// Application state controller (`ChangeNotifier`).
 ///
-/// Enforces a hard [maxFeedItems] cap (200 entries) to keep RAM usage minimal
-/// on older Android/iOS phones and tablets.
+/// Enforces a hard [maxFeedItems] cap (200 entries), tracks session epochs to
+/// prevent stale async overwrites on logout/account switch, and coalesces rapid
+/// WebSocket `dns.query` bursts to keep older mobile devices responsive.
 class AppController extends ChangeNotifier {
   AppController({
     required this.apiClient,
@@ -21,7 +22,7 @@ class AppController extends ChangeNotifier {
     _wsConnSub = realtimeService.connectionState.listen((connected) {
       if (_wsConnected != connected) {
         _wsConnected = connected;
-        notifyListeners();
+        _notifySafe();
       }
     });
   }
@@ -34,6 +35,11 @@ class AppController extends ChangeNotifier {
 
   StreamSubscription<WsEnvelope>? _wsSub;
   StreamSubscription<bool>? _wsConnSub;
+  Timer? _feedNotifyTimer;
+  final List<TrafficLogDto> _pendingFeedItems = [];
+
+  bool _disposed = false;
+  int _sessionEpoch = 0;
 
   bool _isInitialized = false;
   bool _isAuthenticated = false;
@@ -41,10 +47,10 @@ class AppController extends ChangeNotifier {
   bool _isCheckingHealth = false;
   bool _wsConnected = false;
 
-  String _serverUrl = 'http://100.64.0.10:8080';
+  String _serverUrl = '';
   String? _errorMessage;
   String? _statusMessage;
-  String _masterMode = 'Strict';
+  String _masterMode = 'Unknown';
 
   UserProfile? _user;
   HealthResponse? _health;
@@ -60,6 +66,12 @@ class AppController extends ChangeNotifier {
   String? _selectedDeviceId;
   TrafficLogDto? _selectedFeedItem;
   FeedFilter _feedFilter = FeedFilter.all;
+
+  void _notifySafe() {
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
 
   // ---------------------------------------------------------------------------
   // Getters
@@ -125,9 +137,8 @@ class AppController extends ChangeNotifier {
   bool isPresetEnabled(String presetKey, {String? deviceId}) {
     for (final r in _rules) {
       if (r.presetKey == presetKey && r.isEnabled && !r.isExpired) {
-        if (deviceId == null || r.deviceId == deviceId || r.scope == RuleScope.user) {
-          return true;
-        }
+        if (deviceId == null) return true;
+        if (r.scope == RuleScope.device && r.deviceId == deviceId) return true;
       }
     }
     return false;
@@ -138,9 +149,14 @@ class AppController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   Future<void> bootstrap() async {
+    final epoch = ++_sessionEpoch;
     try {
       final session = await apiClient.loadSession();
+      if (epoch != _sessionEpoch) return;
+
       final savedUrl = await apiClient.tokenStorage.readServerUrl();
+      if (epoch != _sessionEpoch) return;
+
       if (savedUrl != null && savedUrl.isNotEmpty) {
         _serverUrl = savedUrl;
       }
@@ -150,22 +166,38 @@ class AppController extends ChangeNotifier {
         _user = session.user;
         _isAuthenticated = true;
         try {
-          _user = await apiClient.getMe();
+          final me = await apiClient.getMe();
+          if (epoch != _sessionEpoch) return;
+          _user = me;
+          final current = apiClient.currentSession;
+          if (current != null) {
+            await apiClient.tokenStorage.saveSession(current.copyWith(user: me));
+          }
           await refreshAll();
-          _connectRealtime();
+          if (epoch == _sessionEpoch && _isAuthenticated) {
+            _connectRealtime();
+          }
         } on ApiException catch (e) {
+          if (epoch != _sessionEpoch) return;
           if (e.statusCode == 401) {
+            final previousError = _errorMessage;
             _clearLocalState();
+            _errorMessage = previousError ?? 'Session expired. Please sign in again.';
           } else {
             _errorMessage = e.message;
           }
         } catch (e) {
+          if (epoch != _sessionEpoch) return;
           _errorMessage = 'Offline mode: cannot reach server ($e).';
         }
       }
+    } catch (e) {
+      if (epoch == _sessionEpoch) {
+        _errorMessage = 'Failed to restore saved session ($e).';
+      }
     } finally {
       _isInitialized = true;
-      notifyListeners();
+      _notifySafe();
     }
   }
 
@@ -175,10 +207,11 @@ class AppController extends ChangeNotifier {
     required String password,
     String? deviceName,
   }) async {
+    final epoch = ++_sessionEpoch;
     _isLoading = true;
     _errorMessage = null;
     _statusMessage = null;
-    notifyListeners();
+    _notifySafe();
 
     try {
       final normalized = ApiClient.normalizeBaseUrl(serverUrl);
@@ -188,40 +221,49 @@ class AppController extends ChangeNotifier {
         password: password,
         deviceName: deviceName,
       );
+      if (epoch != _sessionEpoch) return false;
       _serverUrl = normalized;
       _user = auth.user;
       _isAuthenticated = true;
-      await refreshAll();
       _connectRealtime();
-      return true;
+      await refreshAll();
+      return epoch == _sessionEpoch;
     } on ApiException catch (e) {
-      _errorMessage = e.message;
+      if (epoch == _sessionEpoch) _errorMessage = e.message;
       return false;
     } catch (e) {
-      _errorMessage = 'Cannot reach server: $e';
+      if (epoch == _sessionEpoch) _errorMessage = 'Cannot reach server: $e';
       return false;
     } finally {
-      _isLoading = false;
-      notifyListeners();
+      if (epoch == _sessionEpoch) {
+        _isLoading = false;
+        _notifySafe();
+      }
     }
   }
 
   Future<void> logout() async {
+    _sessionEpoch++;
     realtimeService.disconnect();
-    await apiClient.logout();
     _clearLocalState();
-    notifyListeners();
+    _notifySafe();
+    await apiClient.logout();
   }
 
   /// Called by [ApiClient.onSessionExpired] when refresh token is invalid.
   void handleSessionExpired() {
+    _sessionEpoch++;
     realtimeService.disconnect();
     _clearLocalState();
     _errorMessage = 'Session expired. Please sign in again.';
-    notifyListeners();
+    _notifySafe();
   }
 
   void _clearLocalState() {
+    _feedNotifyTimer?.cancel();
+    _feedNotifyTimer = null;
+    _pendingFeedItems.clear();
+    _isLoading = false;
     _isAuthenticated = false;
     _wsConnected = false;
     _user = null;
@@ -230,11 +272,13 @@ class AppController extends ChangeNotifier {
     _presets = const [];
     _feed = const [];
     _health = null;
+    _masterMode = 'Unknown';
     _healthError = null;
     _healthLatencyMs = null;
     _healthCheckedAtUtc = null;
     _selectedDeviceId = null;
     _selectedFeedItem = null;
+    _feedFilter = FeedFilter.all;
     _statusMessage = null;
     _errorMessage = null;
   }
@@ -260,28 +304,36 @@ class AppController extends ChangeNotifier {
 
   Future<void> refreshAll() async {
     if (!_isAuthenticated) return;
+    final epoch = _sessionEpoch;
     _errorMessage = null;
     try {
       await Future.wait([
         checkHealth(),
-        _loadDevices(),
-        _loadRules(),
-        _loadPresets(),
-        _loadTraffic(),
+        _loadDevices(epoch),
+        _loadRules(epoch),
+        _loadPresets(epoch),
+        _loadTraffic(epoch),
       ]);
+    } on ApiException catch (e) {
+      if (epoch == _sessionEpoch) _errorMessage = e.message;
     } catch (e) {
-      if (e is ApiException) {
-        _errorMessage = e.message;
-      }
+      if (epoch == _sessionEpoch) _errorMessage = 'Refresh failed: $e';
     } finally {
-      notifyListeners();
+      _notifySafe();
     }
   }
 
-  Future<bool> checkHealth({String? serverUrlOverride}) async {
-    _isCheckingHealth = true;
-    _healthError = null;
-    notifyListeners();
+  /// Checks server health. Pass [mutateGlobalState]: `false` for pre-login test pings.
+  Future<bool> checkHealth({
+    String? serverUrlOverride,
+    bool mutateGlobalState = true,
+  }) async {
+    final epoch = _sessionEpoch;
+    if (mutateGlobalState) {
+      _isCheckingHealth = true;
+      _healthError = null;
+      _notifySafe();
+    }
 
     final sw = Stopwatch()..start();
     try {
@@ -289,45 +341,64 @@ class AppController extends ChangeNotifier {
         serverUrlOverride: serverUrlOverride,
       );
       sw.stop();
-      _health = result;
-      _masterMode = result.masterMode;
-      _healthLatencyMs = sw.elapsedMilliseconds;
-      _healthCheckedAtUtc = DateTime.now().toUtc();
+      if (_disposed || (mutateGlobalState && epoch != _sessionEpoch)) {
+        return result.isHealthy;
+      }
+      if (mutateGlobalState) {
+        _health = result;
+        _masterMode = result.masterMode;
+        _healthLatencyMs = sw.elapsedMilliseconds;
+        _healthCheckedAtUtc = DateTime.now().toUtc();
+      }
       return result.isHealthy;
     } on ApiException catch (e) {
       sw.stop();
-      _health = null;
-      _healthError = e.message;
-      _healthLatencyMs = null;
-      _healthCheckedAtUtc = DateTime.now().toUtc();
+      if (!_disposed && mutateGlobalState && epoch == _sessionEpoch) {
+        _health = null;
+        _healthError = e.message;
+        _healthLatencyMs = null;
+        _healthCheckedAtUtc = DateTime.now().toUtc();
+      }
       return false;
     } catch (e) {
       sw.stop();
-      _health = null;
-      _healthError = 'Unreachable over current network/VPN ($e).';
-      _healthLatencyMs = null;
-      _healthCheckedAtUtc = DateTime.now().toUtc();
+      final msg = 'Unreachable over current network/VPN ($e).';
+      if (!_disposed && mutateGlobalState && epoch == _sessionEpoch) {
+        _health = null;
+        _healthError = msg;
+        _healthLatencyMs = null;
+        _healthCheckedAtUtc = DateTime.now().toUtc();
+      }
       return false;
     } finally {
-      _isCheckingHealth = false;
-      notifyListeners();
+      if (mutateGlobalState && !_disposed && epoch == _sessionEpoch) {
+        _isCheckingHealth = false;
+        _notifySafe();
+      }
     }
   }
 
-  Future<void> _loadDevices() async {
-    _devices = await apiClient.getMyDevices();
+  Future<void> _loadDevices(int epoch) async {
+    final next = await apiClient.getMyDevices();
+    if (epoch != _sessionEpoch) return;
+    _devices = next;
   }
 
-  Future<void> _loadRules() async {
-    _rules = await apiClient.getRules();
+  Future<void> _loadRules(int epoch) async {
+    final next = await apiClient.getRules();
+    if (epoch != _sessionEpoch) return;
+    _rules = next;
   }
 
-  Future<void> _loadPresets() async {
-    _presets = await apiClient.getPresets();
+  Future<void> _loadPresets(int epoch) async {
+    final next = await apiClient.getPresets();
+    if (epoch != _sessionEpoch) return;
+    _presets = next;
   }
 
-  Future<void> _loadTraffic() async {
+  Future<void> _loadTraffic(int epoch) async {
     final recent = await apiClient.getRecentTraffic(limit: maxFeedItems);
+    if (epoch != _sessionEpoch) return;
     _feed = recent.length > maxFeedItems
         ? recent.sublist(0, maxFeedItems)
         : List<TrafficLogDto>.from(recent);
@@ -340,51 +411,73 @@ class AppController extends ChangeNotifier {
   void setFeedFilter(FeedFilter filter) {
     if (_feedFilter == filter) return;
     _feedFilter = filter;
-    notifyListeners();
+    if (_selectedFeedItem != null && !filteredFeed.contains(_selectedFeedItem)) {
+      _selectedFeedItem = null;
+    }
+    _notifySafe();
   }
 
   void selectDeviceFilter(String? deviceId) {
     if (_selectedDeviceId == deviceId) return;
     _selectedDeviceId = deviceId;
-    notifyListeners();
+    if (_selectedFeedItem != null && !filteredFeed.contains(_selectedFeedItem)) {
+      _selectedFeedItem = null;
+    }
+    _notifySafe();
   }
 
   void selectFeedItem(TrafficLogDto? item) {
     _selectedFeedItem = item;
-    notifyListeners();
+    _notifySafe();
   }
 
   void clearStatus() {
     _statusMessage = null;
     _errorMessage = null;
-    notifyListeners();
+    _notifySafe();
   }
 
-  /// Prepends a traffic item and enforces the [maxFeedItems] (200) cap.
+  /// Prepends a traffic item immediately and enforces the [maxFeedItems] (200) cap.
   @visibleForTesting
   void prependFeedItem(TrafficLogDto item) {
     final updated = <TrafficLogDto>[item, ..._feed];
-    if (updated.length > maxFeedItems) {
-      _feed = updated.sublist(0, maxFeedItems);
-    } else {
-      _feed = updated;
+    _feed = updated.length > maxFeedItems
+        ? updated.sublist(0, maxFeedItems)
+        : updated;
+    _notifySafe();
+  }
+
+  void _enqueueFeedItem(TrafficLogDto item) {
+    _pendingFeedItems.insert(0, item);
+    if (_pendingFeedItems.length > maxFeedItems) {
+      _pendingFeedItems.removeRange(maxFeedItems, _pendingFeedItems.length);
     }
-    notifyListeners();
+    _feedNotifyTimer ??= Timer(const Duration(milliseconds: 150), () {
+      _feedNotifyTimer = null;
+      if (_pendingFeedItems.isEmpty || _disposed) return;
+      final merged = <TrafficLogDto>[..._pendingFeedItems, ..._feed];
+      _pendingFeedItems.clear();
+      _feed = merged.length > maxFeedItems
+          ? merged.sublist(0, maxFeedItems)
+          : merged;
+      _notifySafe();
+    });
   }
 
   /// Handles server-pushed WebSocket events.
   @visibleForTesting
   void handleRealtimeEvent(WsEnvelope event) {
+    final epoch = _sessionEpoch;
     switch (event.type) {
       case 'dns.query':
-        prependFeedItem(TrafficLogDto.fromWsEnvelope(event));
+        _enqueueFeedItem(TrafficLogDto.fromWsEnvelope(event));
       case 'rule.changed':
-        unawaited(_refreshRulesQuietly());
+        unawaited(_refreshRulesQuietly(epoch));
       case 'request.updated':
         final domain = event.payload['domain']?.toString() ?? 'domain';
         final status = event.payload['status']?.toString() ?? 'updated';
         _statusMessage = 'Approval request for $domain: $status';
-        notifyListeners();
+        _notifySafe();
       case 'device.updated':
         final id = event.payload['deviceId']?.toString() ?? event.deviceId;
         final mode = event.payload['overrideMode']?.toString();
@@ -398,30 +491,30 @@ class AppController extends ChangeNotifier {
               lastSeenUtc: event.timestampUtc,
             );
           }).toList(growable: false);
-          notifyListeners();
+          _notifySafe();
         } else {
-          unawaited(_refreshDevicesQuietly());
+          unawaited(_refreshDevicesQuietly(epoch));
         }
       case 'mode.changed':
         final next = event.payload['masterMode']?.toString();
         if (next != null && next.isNotEmpty) {
           _masterMode = next;
-          notifyListeners();
+          _notifySafe();
         }
     }
   }
 
-  Future<void> _refreshRulesQuietly() async {
+  Future<void> _refreshRulesQuietly(int epoch) async {
     try {
-      await _loadRules();
-      notifyListeners();
+      await _loadRules(epoch);
+      if (epoch == _sessionEpoch) _notifySafe();
     } catch (_) {}
   }
 
-  Future<void> _refreshDevicesQuietly() async {
+  Future<void> _refreshDevicesQuietly(int epoch) async {
     try {
-      await _loadDevices();
-      notifyListeners();
+      await _loadDevices(epoch);
+      if (epoch == _sessionEpoch) _notifySafe();
     } catch (_) {}
   }
 
@@ -430,9 +523,11 @@ class AppController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   Future<CreateRuleResult?> createRule(CreateRuleRequest req) async {
+    final epoch = _sessionEpoch;
     _errorMessage = null;
     try {
       final result = await apiClient.createRule(req);
+      if (epoch != _sessionEpoch) return null;
       switch (result) {
         case RuleCreated(:final rule):
           _rules = [rule, ..._rules.where((r) => r.id != rule.id)];
@@ -444,11 +539,19 @@ class AppController extends ChangeNotifier {
         case RuleForbidden(:final message):
           _errorMessage = message;
       }
-      notifyListeners();
+      _notifySafe();
       return result;
     } on ApiException catch (e) {
-      _errorMessage = e.message;
-      notifyListeners();
+      if (epoch == _sessionEpoch) {
+        _errorMessage = e.message;
+        _notifySafe();
+      }
+      return null;
+    } catch (e) {
+      if (epoch == _sessionEpoch) {
+        _errorMessage = 'Failed to save rule: $e';
+        _notifySafe();
+      }
       return null;
     }
   }
@@ -492,16 +595,26 @@ class AppController extends ChangeNotifier {
   }
 
   Future<bool> deleteRule(String ruleId) async {
+    final epoch = _sessionEpoch;
     _errorMessage = null;
     try {
       await apiClient.deleteRule(ruleId);
+      if (epoch != _sessionEpoch) return false;
       _rules = _rules.where((r) => r.id != ruleId).toList(growable: false);
       _statusMessage = 'Rule deleted.';
-      notifyListeners();
+      _notifySafe();
       return true;
     } on ApiException catch (e) {
-      _errorMessage = e.message;
-      notifyListeners();
+      if (epoch == _sessionEpoch) {
+        _errorMessage = e.message;
+        _notifySafe();
+      }
+      return false;
+    } catch (e) {
+      if (epoch == _sessionEpoch) {
+        _errorMessage = 'Failed to delete rule: $e';
+        _notifySafe();
+      }
       return false;
     }
   }
@@ -512,6 +625,7 @@ class AppController extends ChangeNotifier {
     String? deviceId,
     int? durationMinutes,
   }) async {
+    final epoch = _sessionEpoch;
     _errorMessage = null;
     try {
       final useDevice = deviceId != null && deviceId.isNotEmpty;
@@ -524,23 +638,35 @@ class AppController extends ChangeNotifier {
           durationMinutes: durationMinutes,
         ),
       );
-      await _loadRules();
+      if (epoch != _sessionEpoch) return false;
+      await _loadRules(epoch);
+      if (epoch != _sessionEpoch) return false;
       _statusMessage = res.enabled
           ? 'Enabled preset ${res.preset} (${res.count} domains)'
           : 'Disabled preset ${res.preset}';
-      notifyListeners();
+      _notifySafe();
       return true;
     } on ApiException catch (e) {
-      _errorMessage = e.message;
-      notifyListeners();
+      if (epoch == _sessionEpoch) {
+        _errorMessage = e.message;
+        _notifySafe();
+      }
+      return false;
+    } catch (e) {
+      if (epoch == _sessionEpoch) {
+        _errorMessage = 'Failed to toggle preset: $e';
+        _notifySafe();
+      }
       return false;
     }
   }
 
   @override
   void dispose() {
-    _wsSub?.cancel();
-    _wsConnSub?.cancel();
+    _disposed = true;
+    _feedNotifyTimer?.cancel();
+    unawaited(_wsSub?.cancel());
+    unawaited(_wsConnSub?.cancel());
     super.dispose();
   }
 }

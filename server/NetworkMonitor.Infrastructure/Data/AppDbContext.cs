@@ -66,8 +66,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.ClientKind).HasConversion<string>().HasMaxLength(24);
             e.Property(x => x.AgentVersion).HasMaxLength(64);
             e.Property(x => x.OverrideMode).HasConversion<string>().HasMaxLength(24);
-            e.HasIndex(x => x.LanIp);
-            e.HasIndex(x => x.NetBirdIp);
+            e.HasIndex(x => x.LanIp).IsUnique().HasFilter("\"LanIp\" IS NOT NULL");
+            e.HasIndex(x => x.NetBirdIp).IsUnique().HasFilter("\"NetBirdIp\" IS NOT NULL");
             e.HasIndex(x => x.NetBirdPeerId);
             e.HasIndex(x => x.OwnerUserId);
             e.HasOne(x => x.OwnerUser).WithMany(u => u.Devices).HasForeignKey(x => x.OwnerUserId).OnDelete(DeleteBehavior.SetNull);

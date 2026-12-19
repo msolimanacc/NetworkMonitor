@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using NetworkMonitor.Core.Domain;
 using NetworkMonitor.Core.Policy;
@@ -34,11 +35,16 @@ public sealed class CliApiController(
     SetupKeyService setupKeyService,
     IPolicyCache policyCache,
     DnsGatekeeperHostedService dnsService,
-    IRealtimeEventBus eventBus) : ControllerBase
+    IRealtimeEventBus eventBus,
+    IConfiguration configuration) : ControllerBase
 {
+    [EnableRateLimiting("auth")]
     [HttpPost("enroll")]
     public async Task<IActionResult> Enroll([FromBody] CliEnrollRequest req, CancellationToken ct)
     {
+        if (!Enum.IsDefined(req.OsType))
+            return BadRequest(new { error = "Invalid osType." });
+
         var (result, error) = await setupKeyService.EnrollAsync(
             db,
             req.SetupKey,
@@ -52,7 +58,13 @@ public sealed class CliApiController(
             ct);
 
         if (result is null)
-            return Unauthorized(new { error = error ?? "Enrollment failed." });
+        {
+            bool isConflict = error is not null && error.Contains("already assigned", StringComparison.OrdinalIgnoreCase);
+            bool isBadIp = error is not null && (error.Contains("Invalid IP", StringComparison.OrdinalIgnoreCase) || error.Contains("cannot be assigned", StringComparison.OrdinalIgnoreCase));
+            return isConflict ? Conflict(new { error })
+                : isBadIp ? BadRequest(new { error })
+                : Unauthorized(new { error = error ?? "Enrollment failed." });
+        }
 
         await policyCache.ReloadAsync(ct);
         await eventBus.PublishAsync(new RealtimeEvent(
@@ -68,13 +80,16 @@ public sealed class CliApiController(
                 online = true
             }), ct);
 
+        var publicDnsAddress = configuration["Dns:PublicAddress"];
+        var dnsServer = !string.IsNullOrWhiteSpace(publicDnsAddress) ? publicDnsAddress.Trim() : Request.Host.Host;
+
         return StatusCode(StatusCodes.Status201Created, new
         {
             deviceId = result.Device.Id,
             deviceToken = result.RawDeviceToken,
             name = result.Device.Name,
             overrideMode = result.Device.OverrideMode.ToString(),
-            dnsServer = Request.Host.Host,
+            dnsServer,
             dnsPort = dnsService.BoundUdpPort == 0 ? 53 : dnsService.BoundUdpPort,
             appliedPresets = result.AppliedPresets
         });
@@ -87,20 +102,35 @@ public sealed class CliApiController(
         if (deviceToken?.Device is null)
             return Unauthorized(new { error = "Invalid or revoked device token." });
 
+        if (!IpValidation.TryNormalizeClientIp(req.LanIp, out var lanIp, out var lanErr))
+            return BadRequest(new { error = lanErr });
+        if (!IpValidation.TryNormalizeClientIp(req.NetBirdIp, out var nbIp, out var nbErr))
+            return BadRequest(new { error = nbErr });
+
         var device = deviceToken.Device;
         bool ipChanged = false;
-        if (!string.IsNullOrWhiteSpace(req.LanIp) && req.LanIp.Trim() != device.LanIp)
+        if (lanIp is not null && lanIp != device.LanIp)
         {
-            device.LanIp = req.LanIp.Trim();
+            if (await db.Devices.AnyAsync(d => d.Id != device.Id && d.LanIp == lanIp, ct))
+                return Conflict(new { error = $"LAN IP '{lanIp}' is already assigned to another device." });
+
+            device.LanIp = lanIp;
             ipChanged = true;
         }
-        if (!string.IsNullOrWhiteSpace(req.NetBirdIp) && req.NetBirdIp.Trim() != device.NetBirdIp)
+        if (nbIp is not null && nbIp != device.NetBirdIp)
         {
-            device.NetBirdIp = req.NetBirdIp.Trim();
+            if (await db.Devices.AnyAsync(d => d.Id != device.Id && d.NetBirdIp == nbIp, ct))
+                return Conflict(new { error = $"NetBird IP '{nbIp}' is already assigned to another device." });
+
+            device.NetBirdIp = nbIp;
             ipChanged = true;
         }
 
-        device.AgentVersion = req.AgentVersion?.Trim() ?? device.AgentVersion;
+        if (!string.IsNullOrWhiteSpace(req.AgentVersion))
+        {
+            var av = req.AgentVersion.Trim();
+            device.AgentVersion = av.Length > 64 ? av[..64] : av;
+        }
         device.FirewallActive = req.FirewallActive;
         device.DnsLocked = req.DnsLocked;
         device.LastSeenUtc = DateTime.UtcNow;

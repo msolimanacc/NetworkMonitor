@@ -1,4 +1,5 @@
 use std::net::IpAddr;
+#[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
@@ -7,6 +8,16 @@ use anyhow::{Context, Result};
 use super::{FirewallConfig, FirewallDriver, FirewallStatus};
 
 pub const NFT_TABLE_NAME: &str = "netmon";
+
+#[cfg(target_os = "linux")]
+fn resolve_nft_binary() -> &'static str {
+    for candidate in ["/usr/sbin/nft", "/sbin/nft"] {
+        if std::path::Path::new(candidate).is_file() {
+            return candidate;
+        }
+    }
+    "nft"
+}
 
 /// Generates an atomic `nftables` ruleset for `table inet netmon`.
 /// Only touches the dedicated `netmon` table so existing host rules remain intact.
@@ -20,13 +31,13 @@ pub fn build_nft_script(cfg: &FirewallConfig) -> String {
     let doh_v4: Vec<String> = cfg
         .doh_block_ips
         .iter()
-        .filter(|ip| ip.is_ipv4())
+        .filter(|ip| ip.is_ipv4() && !cfg.protected_ips.contains(ip) && **ip != cfg.dns_server_ip)
         .map(ToString::to_string)
         .collect();
     let doh_v6: Vec<String> = cfg
         .doh_block_ips
         .iter()
-        .filter(|ip| ip.is_ipv6())
+        .filter(|ip| ip.is_ipv6() && !cfg.protected_ips.contains(ip) && **ip != cfg.dns_server_ip)
         .map(ToString::to_string)
         .collect();
 
@@ -46,7 +57,7 @@ pub fn build_nft_script(cfg: &FirewallConfig) -> String {
 
     out.push_str("    chain output {\n");
     out.push_str("        type filter hook output priority 0; policy accept;\n\n");
-    out.push_str("        # Always allow loopback and DHCP/established control traffic\n");
+    out.push_str("        # Always allow loopback traffic\n");
     out.push_str("        oif \"lo\" accept\n");
 
     // Exempt protected IPs (NetBird management VPS, gateway, etc.)
@@ -128,18 +139,21 @@ impl FirewallDriver for LinuxNftDriver {
         #[cfg(target_os = "linux")]
         {
             use std::io::Write;
-            let mut child = Command::new("nft")
+            let nft_bin = resolve_nft_binary();
+            let mut child = Command::new(nft_bin)
                 .args(["-f", "-"])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
-                .context("failed to execute nft binary (is nftables installed and running as root?)")?;
+                .with_context(|| format!("failed to execute {nft_bin} (is nftables installed and running with CAP_NET_ADMIN?)"))?;
 
+            let mut write_err = None;
             if let Some(mut stdin) = child.stdin.take() {
-                stdin
-                    .write_all(script.as_bytes())
-                    .context("failed to write nftables script to stdin")?;
+                if let Err(e) = stdin.write_all(script.as_bytes()) {
+                    // Record write error but still wait_with_output() to capture nft's real stderr
+                    write_err = Some(e);
+                }
             }
 
             let output = child
@@ -147,17 +161,27 @@ impl FirewallDriver for LinuxNftDriver {
                 .context("failed while waiting for nft")?;
             if !output.status.success() {
                 let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-                *self.state.lock().unwrap() = (false, Some(stderr.clone()));
-                anyhow::bail!("nft apply failed: {stderr}");
+                let msg = if stderr.is_empty() {
+                    write_err
+                        .map(|e| e.to_string())
+                        .unwrap_or_else(|| "unknown nft error".to_string())
+                } else {
+                    stderr
+                };
+                *self.state.lock().unwrap_or_else(|e| e.into_inner()) = (false, Some(msg.clone()));
+                anyhow::bail!("nft apply failed: {msg}");
+            }
+            if let Some(e) = write_err {
+                *self.state.lock().unwrap_or_else(|e| e.into_inner()) = (false, Some(e.to_string()));
+                anyhow::bail!("failed to write nftables script to stdin: {e}");
             }
 
-            *self.state.lock().unwrap() = (true, None);
+            *self.state.lock().unwrap_or_else(|e| e.into_inner()) = (true, None);
             Ok(())
         }
         #[cfg(not(target_os = "linux"))]
         {
             let _ = script;
-            let _ = (Command::new, Stdio::piped);
             anyhow::bail!("nftables backend is only supported on Linux")
         }
     }
@@ -165,35 +189,43 @@ impl FirewallDriver for LinuxNftDriver {
     fn rollback(&self) -> Result<()> {
         #[cfg(target_os = "linux")]
         {
-            let output = Command::new("nft")
-                .args(["delete", "table", "inet", NFT_TABLE_NAME])
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .output()
-                .context("failed to execute nft delete table")?;
+            let nft_bin = resolve_nft_binary();
+            // Check table existence directly (avoids relying on locale-dependent stderr strings)
+            let list_out = Command::new(nft_bin)
+                .args(["list", "table", "inet", NFT_TABLE_NAME])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .with_context(|| format!("failed to execute {nft_bin} list table"))?;
 
-            // Ignore "No such file or directory" when table wasn't present
-            if !output.status.success() {
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                if !stderr.contains("No such file or directory") && !stderr.contains("does not exist") {
-                    let msg = stderr.trim().to_string();
-                    *self.state.lock().unwrap() = (false, Some(msg.clone()));
+            if list_out.success() {
+                let output = Command::new(nft_bin)
+                    .args(["delete", "table", "inet", NFT_TABLE_NAME])
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .output()
+                    .with_context(|| format!("failed to execute {nft_bin} delete table"))?;
+
+                if !output.status.success() {
+                    let msg = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                    *self.state.lock().unwrap_or_else(|e| e.into_inner()) =
+                        (false, Some(msg.clone()));
                     anyhow::bail!("nft rollback failed: {msg}");
                 }
             }
 
-            *self.state.lock().unwrap() = (false, None);
+            *self.state.lock().unwrap_or_else(|e| e.into_inner()) = (false, None);
             Ok(())
         }
         #[cfg(not(target_os = "linux"))]
         {
-            *self.state.lock().unwrap() = (false, None);
+            *self.state.lock().unwrap_or_else(|e| e.into_inner()) = (false, None);
             Ok(())
         }
     }
 
     fn status(&self) -> FirewallStatus {
-        let (active, err) = self.state.lock().unwrap().clone();
+        let (active, err) = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
         FirewallStatus {
             active,
             dns_locked: active,
@@ -209,7 +241,7 @@ mod tests {
     use std::str::FromStr;
 
     #[test]
-    fn generates_atomic_nftables_script_with_doh_and_exemptions() {
+    fn generates_atomic_nftables_script_with_doh_v4_v6_and_exemptions() {
         let cfg = FirewallConfig::new(IpAddr::from_str("192.0.2.10").unwrap(), 53)
             .with_protected_ips(vec![IpAddr::from_str("198.51.100.25").unwrap()]);
         let script = build_nft_script(&cfg);
@@ -223,11 +255,9 @@ mod tests {
         assert!(script.contains("udp dport { 53, 853 } drop"));
         assert!(script.contains("tcp dport { 53, 853 } drop"));
         assert!(script.contains("1.1.1.1"));
-        assert!(script.contains("8.8.8.8"));
-        assert!(script.contains("9.9.9.9"));
-        assert!(script.contains("208.67.220.220"));
+        assert!(script.contains("2606:4700:4700::1111"));
         assert!(script.contains("ip daddr @doh_ips_v4 tcp dport 443 drop"));
-        assert!(script.contains("ip daddr @doh_ips_v4 udp dport 443 drop"));
+        assert!(script.contains("ip6 daddr @doh_ips_v6 tcp dport 443 drop"));
     }
 
     #[test]

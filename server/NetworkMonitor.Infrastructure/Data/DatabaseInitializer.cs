@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NetworkMonitor.Core.Domain;
 using NetworkMonitor.Infrastructure.Auth;
@@ -15,6 +16,7 @@ public static class DatabaseInitializer
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var config = scope.ServiceProvider.GetRequiredService<IConfiguration>();
         var passwordService = scope.ServiceProvider.GetRequiredService<IPasswordService>();
+        var secretProtector = scope.ServiceProvider.GetService<ISecretProtector>();
         var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("DatabaseInitializer");
 
         if (db.Database.IsRelational())
@@ -47,7 +49,9 @@ public static class DatabaseInitializer
             [SettingKeys.LogRetentionDays] = config["Dns:LogRetentionDays"] ?? "30",
             [SettingKeys.ProtectedDomains] = config["Dns:ProtectedDomains"] ?? string.Empty,
             [SettingKeys.NetBirdApiUrl] = config["NetBird:ApiUrl"] ?? string.Empty,
-            [SettingKeys.NetBirdApiToken] = config["NetBird:ApiToken"] ?? string.Empty
+            [SettingKeys.NetBirdApiToken] = string.IsNullOrEmpty(config["NetBird:ApiToken"])
+                ? string.Empty
+                : (secretProtector?.Protect(config["NetBird:ApiToken"]!) ?? config["NetBird:ApiToken"]!)
         };
 
         var existingKeys = await db.SystemSettings.Select(s => s.Key).ToHashSetAsync(cancellationToken);
@@ -67,11 +71,22 @@ public static class DatabaseInitializer
         // Seed initial Admin user if no Admin exists
         if (!await db.Users.AnyAsync(u => u.Role == UserRole.Admin, cancellationToken))
         {
+            var env = scope.ServiceProvider.GetService<IHostEnvironment>();
+            bool isDevelopment = env?.IsDevelopment() == true;
+
             var adminUsername = config["Admin:Username"]?.Trim();
             if (string.IsNullOrWhiteSpace(adminUsername))
                 adminUsername = "admin";
 
             var adminPassword = config["Admin:Password"];
+            if (!isDevelopment && (string.IsNullOrWhiteSpace(adminPassword)
+                || adminPassword.Length < 10
+                || adminPassword is "ChangeMe!12345" or "replace-with-strong-admin-password"))
+            {
+                throw new InvalidOperationException(
+                    "Admin__Password must be set to a strong password (minimum 10 characters, not a placeholder) before starting in production.");
+            }
+
             if (string.IsNullOrWhiteSpace(adminPassword))
                 adminPassword = "ChangeMe!12345";
 
@@ -86,7 +101,7 @@ public static class DatabaseInitializer
             admin.PasswordHash = passwordService.HashPassword(admin, adminPassword);
             db.Users.Add(admin);
 
-            logger.LogWarning("Seeded initial Admin account '{Username}'. Change password immediately in production.", adminUsername);
+            logger.LogWarning("Seeded initial Admin account '{Username}'. Change password immediately after first login.", adminUsername);
         }
 
         await db.SaveChangesAsync(cancellationToken);

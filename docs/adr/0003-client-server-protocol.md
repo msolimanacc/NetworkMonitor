@@ -35,7 +35,7 @@ We need a single lightweight, standards-based protocol with clean native librari
 - Standard users may only delete rules where `CreatedByUserId == currentUser.Id` and `Scope` is `User` or `Device`.
 
 ### 4. WebSocket Isolation (`/ws/events`)
-WebSocket connections authenticate via Admin Cookie, `Authorization: Bearer` / `?access_token=`, or `X-Device-Token` / `?device_token=`.
+WebSocket connections authenticate via Admin Cookie (same-origin enforced), `Authorization: Bearer` header, or `X-Device-Token` header. Query-string tokens (`?access_token=` / `?device_token=`) are disabled by default and only accepted when `WebSockets:AllowQueryToken=true` is explicitly enabled.
 - **Admin connections:** Receive all events (`dns.query`, `rule.changed`, `request.updated`, `device.updated`, `mode.changed`).
 - **Standard User connections:** Receive only `mode.changed` and events tied to devices owned by that `UserId` (or their own `userId`).
 - **Server CLI connections:** Receive only `mode.changed` and targeted Admin remote commands (`command.sync_policy`, `command.set_enforcement`, `command.revoke`) for their specific `DeviceId`.

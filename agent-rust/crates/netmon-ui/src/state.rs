@@ -35,7 +35,7 @@ pub struct FeedActionButton {
     pub mode: ApprovalMode,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FeedEntry {
     pub timestamp_utc: DateTime<Utc>,
     pub client_ip: String,
@@ -44,7 +44,7 @@ pub struct FeedEntry {
     pub query_type: String,
     pub action_taken: String,
     pub reason: String,
-    pub latency_ms: i32,
+    pub latency_ms: f64,
 }
 
 impl From<TrafficLogDto> for FeedEntry {
@@ -235,7 +235,7 @@ impl AppState {
             }
             return TrayBadge::MonitorOrBypass;
         }
-        TrayBadge::ConnectedLocked
+        TrayBadge::MonitorOrBypass
     }
 
     pub fn clear_session(&mut self) {
@@ -282,7 +282,7 @@ mod tests {
                 query_type: "A".to_string(),
                 action_taken: "Deny".to_string(),
                 reason: "DefaultDeny".to_string(),
-                latency_ms: 1,
+                latency_ms: 1.5,
             });
         }
 
@@ -334,11 +334,12 @@ mod tests {
                 "queryType": "A",
                 "actionTaken": "Deny",
                 "reason": "DefaultDeny",
-                "latencyMs": 2
+                "latencyMs": 2.35
             }),
         });
         assert_eq!(st.feed.len(), 1);
         assert_eq!(st.feed[0].domain, "blocked.example.com");
+        assert!((st.feed[0].latency_ms - 2.35).abs() < f64::EPSILON);
 
         st.ingest_ws_event(WsEnvelope {
             event_type: "mode.changed".to_string(),
@@ -366,7 +367,7 @@ mod tests {
             query_type: "A".into(),
             action_taken: "Allow".into(),
             reason: "".into(),
-            latency_ms: 1,
+            latency_ms: 1.0,
         });
 
         st.clear_session();
@@ -376,5 +377,15 @@ mod tests {
         assert!(st.devices.is_empty());
         assert!(st.rules.is_empty());
         assert!(st.presets.is_empty());
+    }
+
+    #[test]
+    fn tray_badge_is_not_green_when_daemon_ipc_unreachable() {
+        let mut st = AppState::default();
+        st.access_token = Some("jwt".into());
+        st.user = Some(sample_user("User", true));
+        st.master_mode = "Strict".to_string();
+        st.daemon_status = None;
+        assert_eq!(st.tray_badge(), TrayBadge::MonitorOrBypass);
     }
 }

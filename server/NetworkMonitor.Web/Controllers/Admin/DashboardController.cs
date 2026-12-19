@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -99,22 +100,29 @@ public sealed class DashboardController(
     public async Task<IActionResult> QuickAction(string domain, RuleAction action, int? durationMinutes, RuleScope scope = RuleScope.GlobalHardAllow, CancellationToken ct = default)
     {
         var norm = PolicyEvaluator.NormalizeDomain(domain);
-        if (string.IsNullOrWhiteSpace(norm))
+        if (string.IsNullOrWhiteSpace(norm) || norm.Length > 255)
             return RedirectToAction(nameof(Index));
 
+        if (!Enum.IsDefined(action) || !Enum.IsDefined(scope))
+            return RedirectToAction(nameof(Index));
+
+        Guid? adminId = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var aid) ? aid : null;
+        int? clampedMinutes = durationMinutes is > 0 ? Math.Clamp(durationMinutes.Value, 1, 525_600) : null;
         var actualScope = action == RuleAction.Deny ? RuleScope.GlobalHardBlock : scope;
         var now = DateTime.UtcNow;
-        db.DnsRules.Add(new DnsRule
+        var rule = new DnsRule
         {
             Pattern = norm,
             MatchType = DomainMatchType.Wildcard,
             Action = action,
             Scope = actualScope,
-            ExpiresAtUtc = durationMinutes is > 0 ? now.AddMinutes(durationMinutes.Value) : null,
-            Note = $"Quick action from Dashboard",
+            ExpiresAtUtc = clampedMinutes.HasValue ? now.AddMinutes(clampedMinutes.Value) : null,
+            CreatedByUserId = adminId,
+            Note = "Quick action from Dashboard",
             IsEnabled = true,
             CreatedAtUtc = now
-        });
+        };
+        db.DnsRules.Add(rule);
         await db.SaveChangesAsync(ct);
         await policyCache.ReloadAsync(ct);
         await eventBus.PublishAsync(new RealtimeEvent(
@@ -122,7 +130,7 @@ public sealed class DashboardController(
             now,
             null,
             null,
-            new { action = "added", pattern = norm, scope = actualScope.ToString() }), ct);
+            new { action = "added", ruleId = rule.Id, pattern = norm, scope = actualScope.ToString() }), ct);
 
         TempData["Success"] = $"{(action == RuleAction.Allow ? "Allowed" : "Hard-Blocked")} {norm}.";
         return RedirectToAction(nameof(Index));

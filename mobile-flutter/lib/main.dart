@@ -19,6 +19,7 @@ void main() {
   final api = ApiClient(
     tokenStorage: storage,
     onSessionExpired: () => controller.handleSessionExpired(),
+    onTokenRefreshed: realtime.updateToken,
   );
   controller = AppController(apiClient: api, realtimeService: realtime);
 

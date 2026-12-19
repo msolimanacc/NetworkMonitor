@@ -35,12 +35,15 @@ class _HomeShellState extends State<HomeShell> {
       builder: (context, constraints) {
         final isTablet = constraints.maxWidth >= HomeShell.tabletBreakpoint;
 
-        final body = switch (_selectedIndex) {
-          0 => LiveFeedScreen(controller: c, isTabletSplit: isTablet),
-          1 => DevicesScreen(controller: c),
-          2 => RulesScreen(controller: c),
-          _ => SettingsScreen(controller: c),
-        };
+        final body = IndexedStack(
+          index: _selectedIndex,
+          children: [
+            LiveFeedScreen(controller: c, isTabletSplit: isTablet),
+            DevicesScreen(controller: c),
+            RulesScreen(controller: c),
+            SettingsScreen(controller: c),
+          ],
+        );
 
         final banner = _StatusBanner(controller: c);
 

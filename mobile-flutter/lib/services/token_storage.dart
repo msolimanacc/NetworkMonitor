@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -51,7 +52,15 @@ abstract class TokenStorage {
 /// `flutter_secure_storage` and non-sensitive server URL in `SharedPreferences`.
 class SecureTokenStorage implements TokenStorage {
   SecureTokenStorage({FlutterSecureStorage? secureStorage})
-      : _secure = secureStorage ?? const FlutterSecureStorage();
+      : _secure = secureStorage ??
+            const FlutterSecureStorage(
+              iOptions: IOSOptions(
+                accessibility: KeychainAccessibility.first_unlock_this_device,
+              ),
+              aOptions: AndroidOptions(
+                encryptedSharedPreferences: true,
+              ),
+            );
 
   static const _kAccessToken = 'netmon_access_token';
   static const _kRefreshToken = 'netmon_refresh_token';
@@ -63,40 +72,50 @@ class SecureTokenStorage implements TokenStorage {
 
   @override
   Future<StoredSession?> readSession() async {
-    final accessToken = await _secure.read(key: _kAccessToken);
-    final refreshToken = await _secure.read(key: _kRefreshToken);
-    final serverUrl = await readServerUrl();
+    try {
+      final accessToken = await _secure.read(key: _kAccessToken);
+      final refreshToken = await _secure.read(key: _kRefreshToken);
+      final serverUrl = await readServerUrl();
 
-    if (serverUrl == null ||
-        serverUrl.isEmpty ||
-        accessToken == null ||
-        accessToken.isEmpty ||
-        refreshToken == null ||
-        refreshToken.isEmpty) {
+      if (serverUrl == null ||
+          serverUrl.isEmpty ||
+          accessToken == null ||
+          accessToken.isEmpty ||
+          refreshToken == null ||
+          refreshToken.isEmpty) {
+        return null;
+      }
+
+      final deviceName = await _secure.read(key: _kDeviceName);
+      final userRaw = await _secure.read(key: _kUserJson);
+      UserProfile? user;
+      if (userRaw != null && userRaw.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(userRaw);
+          if (decoded is Map<String, dynamic>) {
+            user = UserProfile.fromJson(decoded);
+          }
+        } catch (_) {
+          user = null;
+        }
+      }
+
+      return StoredSession(
+        serverUrl: serverUrl,
+        accessToken: accessToken,
+        refreshToken: refreshToken,
+        deviceName: deviceName,
+        user: user,
+      );
+    } on PlatformException {
+      // Corrupted Keystore/Keychain state (e.g., after OS backup restore): wipe safely.
+      try {
+        await clearSession();
+      } catch (_) {
+        // Ignore secondary Keystore errors during cleanup.
+      }
       return null;
     }
-
-    final deviceName = await _secure.read(key: _kDeviceName);
-    final userRaw = await _secure.read(key: _kUserJson);
-    UserProfile? user;
-    if (userRaw != null && userRaw.isNotEmpty) {
-      try {
-        final decoded = jsonDecode(userRaw);
-        if (decoded is Map<String, dynamic>) {
-          user = UserProfile.fromJson(decoded);
-        }
-      } catch (_) {
-        user = null;
-      }
-    }
-
-    return StoredSession(
-      serverUrl: serverUrl,
-      accessToken: accessToken,
-      refreshToken: refreshToken,
-      deviceName: deviceName,
-      user: user,
-    );
   }
 
   @override
@@ -120,6 +139,7 @@ class SecureTokenStorage implements TokenStorage {
     await _secure.delete(key: _kAccessToken);
     await _secure.delete(key: _kRefreshToken);
     await _secure.delete(key: _kUserJson);
+    await _secure.delete(key: _kDeviceName);
   }
 
   @override

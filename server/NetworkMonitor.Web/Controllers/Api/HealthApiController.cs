@@ -19,7 +19,7 @@ public sealed class HealthApiController(
             status = "ok",
             masterMode = snapshot.MasterMode.ToString(),
             dnsEnabled = dnsService.IsEnabled,
-            dnsPort = dnsService.BoundUdpPort,
+            dnsPort = dnsService.BoundUdpPort == 0 ? 53 : dnsService.BoundUdpPort,
             serverTimeUtc = DateTime.UtcNow
         });
     }

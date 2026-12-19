@@ -93,22 +93,45 @@ public sealed class PolicyCacheService(
 
             var devices = await db.Devices
                 .AsNoTracking()
-                .Select(d => new PolicyDeviceEntry(
+                .OrderBy(d => d.CreatedAtUtc)
+                .Select(d => new
+                {
                     d.Id,
                     d.LanIp,
                     d.NetBirdIp,
                     d.OwnerUserId,
                     d.OverrideMode,
-                    d.MaintenanceBypassUntilUtc))
+                    d.MaintenanceBypassUntilUtc,
+                    d.IsManagedAgent,
+                    d.ClientKind
+                })
                 .ToListAsync(cancellationToken);
 
             var devicesByIp = new Dictionary<string, PolicyDeviceEntry>(StringComparer.OrdinalIgnoreCase);
-            foreach (var d in devices)
+            foreach (var d in devices.OrderBy(x => x.IsManagedAgent || x.OwnerUserId.HasValue || x.ClientKind == ClientKind.ServerCli ? 1 : 0))
             {
+                var entry = new PolicyDeviceEntry(
+                    d.Id,
+                    d.LanIp,
+                    d.NetBirdIp,
+                    d.OwnerUserId,
+                    d.OverrideMode,
+                    d.MaintenanceBypassUntilUtc);
+
                 if (!string.IsNullOrWhiteSpace(d.NetBirdIp))
-                    devicesByIp[d.NetBirdIp.Trim()] = d;
+                {
+                    var key = d.NetBirdIp.Trim();
+                    if (devicesByIp.TryGetValue(key, out var existing) && existing.Id != entry.Id)
+                        logger.LogWarning("Duplicate NetBird IP '{Ip}' mapped to devices {ExistingId} and {NewId}.", key, existing.Id, entry.Id);
+                    devicesByIp[key] = entry;
+                }
                 if (!string.IsNullOrWhiteSpace(d.LanIp))
-                    devicesByIp[d.LanIp.Trim()] = d;
+                {
+                    var key = d.LanIp.Trim();
+                    if (devicesByIp.TryGetValue(key, out var existing) && existing.Id != entry.Id)
+                        logger.LogWarning("Duplicate LAN IP '{Ip}' mapped to devices {ExistingId} and {NewId}.", key, existing.Id, entry.Id);
+                    devicesByIp[key] = entry;
+                }
             }
 
             _snapshot = new PolicySnapshot(
@@ -124,6 +147,10 @@ public sealed class PolicyCacheService(
                 userRules,
                 devicesByIp);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Normal shutdown
+        }
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to reload policy snapshot from database.");
@@ -137,9 +164,16 @@ public sealed class PolicyCacheService(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
-        while (await timer.WaitForNextTickAsync(stoppingToken))
+        try
         {
-            await ReloadAsync(stoppingToken);
+            while (await timer.WaitForNextTickAsync(stoppingToken))
+            {
+                await ReloadAsync(stoppingToken);
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // Normal shutdown
         }
     }
 

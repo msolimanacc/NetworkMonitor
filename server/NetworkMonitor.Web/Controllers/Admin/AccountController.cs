@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using NetworkMonitor.Core.Domain;
 using NetworkMonitor.Infrastructure.Auth;
@@ -22,6 +23,7 @@ public sealed class AccountController(
         return View();
     }
 
+    [EnableRateLimiting("auth")]
     [HttpPost]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Login(string username, string password, string? returnUrl = null, CancellationToken ct = default)

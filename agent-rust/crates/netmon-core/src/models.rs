@@ -4,8 +4,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 // --- Wire enums matching server/NetworkMonitor.Core/Domain/Enums.cs ---
-// Note: .NET 11 ASP.NET Core binds request enums as integers (no JsonStringEnumConverter),
-// while API responses serialize enums as PascalCase strings via `.ToString()`.
+// Note: Server registers JsonStringEnumConverter globally (Program.cs), so both requests
+// and responses use PascalCase strings; the deserializer also accepts integers for compatibility.
 
 macro_rules! wire_enum {
     ($name:ident { $( $(#[$meta:meta])* $variant:ident = $num:expr),+ $(,)? }) => {
@@ -132,13 +132,23 @@ pub struct HealthResponse {
 
 // --- 2. Human User Authentication ---
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LoginRequest {
     pub username: String,
     pub password: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device_name: Option<String>,
+}
+
+impl std::fmt::Debug for LoginRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginRequest")
+            .field("username", &self.username)
+            .field("password", &"[REDACTED]")
+            .field("device_name", &self.device_name)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -281,6 +291,10 @@ pub struct DnsRuleDto {
     #[serde(default)]
     pub user_id: Option<Uuid>,
     #[serde(default)]
+    pub created_by_user_id: Option<Uuid>,
+    #[serde(default)]
+    pub can_delete: bool,
+    #[serde(default)]
     pub preset_key: Option<String>,
     #[serde(default)]
     pub expires_at_utc: Option<DateTime<Utc>>,
@@ -350,7 +364,7 @@ pub struct TogglePresetResponse {
 
 // --- 5. Traffic Logs ---
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TrafficLogDto {
     #[serde(default)]
@@ -368,12 +382,12 @@ pub struct TrafficLogDto {
     #[serde(default)]
     pub matched_rule_id: Option<Uuid>,
     #[serde(default)]
-    pub latency_ms: i32,
+    pub latency_ms: f64,
 }
 
 // --- 6. Headless Server CLI ---
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct CliEnrollRequest {
     pub setup_key: String,
@@ -389,6 +403,21 @@ pub struct CliEnrollRequest {
     pub os_version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_version: Option<String>,
+}
+
+impl std::fmt::Debug for CliEnrollRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CliEnrollRequest")
+            .field("setup_key", &"[REDACTED]")
+            .field("hostname", &self.hostname)
+            .field("display_name", &self.display_name)
+            .field("lan_ip", &self.lan_ip)
+            .field("net_bird_ip", &self.net_bird_ip)
+            .field("os_type", &self.os_type)
+            .field("os_version", &self.os_version)
+            .field("agent_version", &self.agent_version)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -463,7 +492,7 @@ pub struct WsEnvelope {
     pub payload: Value,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DnsQueryPayload {
     #[serde(default)]
@@ -475,7 +504,7 @@ pub struct DnsQueryPayload {
     #[serde(default)]
     pub reason: Option<String>,
     #[serde(default)]
-    pub latency_ms: i32,
+    pub latency_ms: f64,
 }
 
 fn default_a_record() -> String {

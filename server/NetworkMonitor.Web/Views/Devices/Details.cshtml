@@ -94,7 +94,7 @@
                     <form asp-action="SendCliCommand" method="post">@Html.AntiForgeryToken()<input type="hidden" name="id" value="@Model.Id" /><input type="hidden" name="command" value="sync_policy" /><button class="btn btn-sm btn-outline-info">Force Policy Sync</button></form>
                     <form asp-action="SendCliCommand" method="post">@Html.AntiForgeryToken()<input type="hidden" name="id" value="@Model.Id" /><input type="hidden" name="command" value="enable_enforcement" /><button class="btn btn-sm btn-outline-success">Lock Firewall</button></form>
                     <form asp-action="SendCliCommand" method="post">@Html.AntiForgeryToken()<input type="hidden" name="id" value="@Model.Id" /><input type="hidden" name="command" value="disable_enforcement" /><button class="btn btn-sm btn-outline-warning">Unlock Firewall</button></form>
-                    <form asp-action="RevokeCliTokens" method="post" onsubmit="return confirm('Revoke CLI machine token and disconnect this server?');">@Html.AntiForgeryToken()<input type="hidden" name="id" value="@Model.Id" /><button class="btn btn-sm btn-outline-danger">Revoke CLI Token</button></form>
+                    <form asp-action="RevokeCliTokens" method="post" data-confirm="Revoke CLI machine token and disconnect this server?">@Html.AntiForgeryToken()<input type="hidden" name="id" value="@Model.Id" /><button class="btn btn-sm btn-outline-danger">Revoke CLI Token</button></form>
                 </div>
             }
         </div>

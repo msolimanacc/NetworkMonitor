@@ -17,7 +17,7 @@ struct Args {
     #[arg(long, default_value_os_t = default_cli_config_dir())]
     config_dir: PathBuf,
 
-    /// Local IPC endpoint (Unix socket path on Unix, host:port on Windows)
+    /// Local IPC endpoint (Unix socket path on Unix, named pipe on Windows)
     #[arg(long, default_value = DEFAULT_IPC_PATH)]
     socket: String,
 
@@ -28,6 +28,10 @@ struct Args {
     /// Protected control-plane/VPN IPs always exempted from blocking
     #[arg(long = "protected-ip")]
     protected_ips: Vec<IpAddr>,
+
+    /// Allow plaintext http:// / ws:// to non-loopback server URLs (NOT recommended)
+    #[arg(long)]
+    allow_insecure_http: bool,
 
     /// Use mock in-memory firewall driver (no kernel modifications)
     #[arg(long)]
@@ -44,7 +48,7 @@ async fn main() -> Result<()> {
 
     let args = Args::parse();
     let creds = CliCredentials::load(&args.config_dir)?;
-    let api = ApiClient::new(&creds.server_url)?;
+    let api = ApiClient::new_with_options(&creds.server_url, args.allow_insecure_http)?;
 
     let driver: Arc<dyn FirewallDriver> = if args.mock_firewall {
         Arc::new(MockFirewallDriver::new())
@@ -70,10 +74,22 @@ async fn main() -> Result<()> {
 
     let shutdown_svc = Arc::clone(&svc);
     tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            info!("Received SIGINT; shutting down daemon");
-            shutdown_svc.request_shutdown();
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{signal, SignalKind};
+            let mut sigterm = signal(SignalKind::terminate()).expect("failed to install SIGTERM handler");
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => info!("Received SIGINT; shutting down daemon"),
+                _ = sigterm.recv() => info!("Received SIGTERM; shutting down daemon"),
+            }
         }
+        #[cfg(not(unix))]
+        {
+            if tokio::signal::ctrl_c().await.is_ok() {
+                info!("Received SIGINT; shutting down daemon");
+            }
+        }
+        shutdown_svc.request_shutdown();
     });
 
     svc.run(args.socket).await

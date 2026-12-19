@@ -24,6 +24,9 @@ public sealed class TrafficApiController(AppDbContext db) : ControllerBase
         if (!Guid.TryParse(userIdStr, out var userId)) return Unauthorized();
         bool isAdmin = User.IsInRole(nameof(UserRole.Admin));
 
+        if (action.HasValue && !Enum.IsDefined(action.Value))
+            return BadRequest(new { error = "Invalid action filter." });
+
         limit = Math.Clamp(limit, 1, 500);
 
         var query = db.DnsQueryLogs.AsNoTracking();
