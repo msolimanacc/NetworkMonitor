@@ -1,0 +1,26 @@
+[Unit]
+Description=NetworkMonitor Privileged Firewall & DNS Lock Daemon
+Documentation=https://github.com/msdevtech/NetworkMonitor
+After=network-online.target nftables.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/netmon-daemon --config-dir /etc/netmon --socket /run/netmon/daemon.sock
+Restart=always
+RestartSec=5
+RuntimeDirectory=netmon
+RuntimeDirectoryMode=0750
+StateDirectory=netmon
+ConfigurationDirectory=netmon
+ConfigurationDirectoryMode=0700
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/etc/netmon /run/netmon
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -9,7 +9,7 @@ Self-hosted, **default-deny home internet firewall and traffic monitoring platfo
 | Phase | Component | Stack | Status |
 |---|---|---|---|
 | **Phase 1** | Central Server, Admin-Only MVC Portal, Default-Deny DNS Gatekeeper (`:53`), Client REST/JWT/WebSocket API, CLI Setup-Key Management & Docker Compose Stack | `.NET 11` (`net11.0`), ASP.NET Core MVC, PostgreSQL 17, Caddy, NetBird | **Implemented** |
-| **Phase 2** | Desktop Anti-Bypass Agent & Headless Server CLI (`netmon-core`, `netmon-daemon`, `netmon-cli`, `netmon-ui`) | Rust (`nftables` / WFP / `pf` + `egui` tray UI) | [Blueprint Ready](docs/phase2-rust-desktop-agent.md) |
+| **Phase 2** | Desktop Anti-Bypass Agent & Headless Server CLI (`netmon-core`, `netmon-daemon`, `netmon-cli`, `netmon-ui`) | Rust (`nftables` / WFP / `pf` + `egui` tray UI) | **Implemented** *(18/18 headless tests + live `.NET 11` E2E verified; `netmon-ui` ready for desktop/CI build)* |
 | **Phase 3** | Ultra-Lightweight Mobile & Tablet Control App (Android 7+, iOS 13+, iPadOS 13+) paired with official NetBird Always-on VPN | Flutter | [Blueprint Ready](docs/phase3-flutter-mobile-app.md) |
 
 ## Key Features (Phase 1)
