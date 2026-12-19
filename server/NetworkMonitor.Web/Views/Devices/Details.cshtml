@@ -1,0 +1,144 @@
+@model Device
+@{
+    ViewData["Title"] = $"Device — {Model.Name}";
+    var users = (List<AppUser>)ViewData["Users"]!;
+    var isCliOnline = (bool)ViewData["IsCliOnline"]!;
+    var recentLogs = (List<DnsQueryLog>)ViewData["RecentLogs"]!;
+    var deviceRules = (List<DnsRule>)ViewData["DeviceRules"]!;
+    bool bypassActive = Model.MaintenanceBypassUntilUtc.HasValue && Model.MaintenanceBypassUntilUtc.Value > DateTime.UtcNow;
+}
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <div>
+        <a asp-action="Index" class="small text-secondary text-decoration-none">&larr; Back to Devices</a>
+        <h3 class="mb-0 fw-bold mt-1">@Model.Name</h3>
+        <div class="small text-secondary">@Model.ClientKind · @Model.OsType @Model.OsVersion · Setup Key: @(Model.SetupKey?.Name ?? "N/A")</div>
+    </div>
+    <div>
+        @if (Model.ClientKind == ClientKind.ServerCli)
+        {
+            <span class="badge @(isCliOnline ? "badge-online" : "badge-offline") fs-6">@(isCliOnline ? "CLI ONLINE" : "CLI OFFLINE")</span>
+        }
+    </div>
+</div>
+
+<div class="row g-3 mb-4">
+    <div class="col-lg-6">
+        <div class="nm-card p-3 h-100">
+            <h6 class="fw-semibold mb-3">Device Settings</h6>
+            <form asp-action="Update" method="post">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="id" value="@Model.Id" />
+                <div class="mb-2">
+                    <label class="form-label small text-secondary">Display Name</label>
+                    <input type="text" name="name" class="form-control form-control-sm" value="@Model.Name" required />
+                </div>
+                <div class="row g-2 mb-3">
+                    <div class="col-md-6">
+                        <label class="form-label small text-secondary">Owner</label>
+                        <select name="ownerUserId" class="form-select form-select-sm">
+                            <option value="">Unassigned</option>
+                            @foreach (var u in users)
+                            {
+                                <option value="@u.Id" selected="@(Model.OwnerUserId == u.Id)">@u.Username</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small text-secondary">Override Mode</label>
+                        <select name="overrideMode" class="form-select form-select-sm">
+                            @foreach (var mode in Enum.GetValues<DeviceOverrideMode>())
+                            {
+                                <option value="@mode" selected="@(Model.OverrideMode == mode)">@mode</option>
+                            }
+                        </select>
+                    </div>
+                </div>
+                <button type="submit" class="btn btn-sm btn-info fw-semibold">Save Changes</button>
+            </form>
+        </div>
+    </div>
+
+    <div class="col-lg-6">
+        <div class="nm-card p-3 h-100">
+            <h6 class="fw-semibold mb-3">Maintenance &amp; Remote CLI Control</h6>
+            <div class="mb-3">
+                <div class="small text-secondary mb-1">
+                    Timed Maintenance Bypass:
+                    @if (bypassActive)
+                    {
+                        <span class="text-warning fw-semibold">Active until @Model.MaintenanceBypassUntilUtc!.Value.ToString("yyyy-MM-dd HH:mm") UTC</span>
+                    }
+                    else
+                    {
+                        <span>Inactive</span>
+                    }
+                </div>
+                <div class="d-flex gap-2 flex-wrap">
+                    <form asp-action="MaintenanceBypass" method="post">@Html.AntiForgeryToken()<input type="hidden" name="id" value="@Model.Id" /><input type="hidden" name="minutes" value="15" /><button class="btn btn-sm btn-outline-warning">Bypass 15m</button></form>
+                    <form asp-action="MaintenanceBypass" method="post">@Html.AntiForgeryToken()<input type="hidden" name="id" value="@Model.Id" /><input type="hidden" name="minutes" value="60" /><button class="btn btn-sm btn-outline-warning">Bypass 1h</button></form>
+                    @if (bypassActive)
+                    {
+                        <form asp-action="MaintenanceBypass" method="post">@Html.AntiForgeryToken()<input type="hidden" name="id" value="@Model.Id" /><input type="hidden" name="minutes" value="0" /><button class="btn btn-sm btn-outline-secondary">End Bypass</button></form>
+                    }
+                </div>
+            </div>
+
+            @if (Model.ClientKind == ClientKind.ServerCli)
+            {
+                <hr class="border-secondary border-opacity-25" />
+                <div class="small text-secondary mb-2">
+                    Firewall Locked: <strong>@(Model.FirewallActive ? "Yes" : "No")</strong> · DNS Locked: <strong>@(Model.DnsLocked ? "Yes" : "No")</strong> · Agent: <strong>@(Model.AgentVersion ?? "—")</strong>
+                </div>
+                <div class="d-flex gap-2 flex-wrap">
+                    <form asp-action="SendCliCommand" method="post">@Html.AntiForgeryToken()<input type="hidden" name="id" value="@Model.Id" /><input type="hidden" name="command" value="sync_policy" /><button class="btn btn-sm btn-outline-info">Force Policy Sync</button></form>
+                    <form asp-action="SendCliCommand" method="post">@Html.AntiForgeryToken()<input type="hidden" name="id" value="@Model.Id" /><input type="hidden" name="command" value="enable_enforcement" /><button class="btn btn-sm btn-outline-success">Lock Firewall</button></form>
+                    <form asp-action="SendCliCommand" method="post">@Html.AntiForgeryToken()<input type="hidden" name="id" value="@Model.Id" /><input type="hidden" name="command" value="disable_enforcement" /><button class="btn btn-sm btn-outline-warning">Unlock Firewall</button></form>
+                    <form asp-action="RevokeCliTokens" method="post" onsubmit="return confirm('Revoke CLI machine token and disconnect this server?');">@Html.AntiForgeryToken()<input type="hidden" name="id" value="@Model.Id" /><button class="btn btn-sm btn-outline-danger">Revoke CLI Token</button></form>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-5">
+        <div class="nm-card p-3">
+            <h6 class="fw-semibold mb-3">Device-Scoped Rules (@deviceRules.Count)</h6>
+            <table class="table table-sm table-dark-nm mb-0">
+                <thead><tr class="text-secondary small"><th>Pattern</th><th>Action</th><th>Expires</th></tr></thead>
+                <tbody>
+                    @foreach (var r in deviceRules)
+                    {
+                        <tr>
+                            <td class="small">@r.Pattern <span class="text-secondary">(@r.MatchType)</span></td>
+                            <td><span class="badge @(r.Action == RuleAction.Allow ? "badge-allow" : "badge-deny")">@r.Action</span></td>
+                            <td class="small text-secondary">@(r.ExpiresAtUtc?.ToString("MM-dd HH:mm") ?? "Forever")</td>
+                        </tr>
+                    }
+                    @if (!deviceRules.Any()) { <tr><td colspan="3" class="text-secondary small text-center py-3">No device-specific rules yet.</td></tr> }
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <div class="col-lg-7">
+        <div class="nm-card p-3">
+            <h6 class="fw-semibold mb-3">Recent Queries</h6>
+            <table class="table table-sm table-dark-nm mb-0">
+                <thead><tr class="text-secondary small"><th>Time</th><th>Domain</th><th>Status</th><th>Reason</th></tr></thead>
+                <tbody>
+                    @foreach (var l in recentLogs)
+                    {
+                        <tr>
+                            <td class="small text-secondary">@l.TimestampUtc.ToString("HH:mm:ss")</td>
+                            <td class="small">@l.Domain</td>
+                            <td><span class="badge @(l.ActionTaken == RuleAction.Allow ? "badge-allow" : "badge-deny")">@l.ActionTaken</span></td>
+                            <td class="small text-secondary">@l.Reason</td>
+                        </tr>
+                    }
+                    @if (!recentLogs.Any()) { <tr><td colspan="4" class="text-secondary small text-center py-3">No queries logged for this device yet.</td></tr> }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>

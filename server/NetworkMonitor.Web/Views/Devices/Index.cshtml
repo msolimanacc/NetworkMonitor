@@ -1,0 +1,85 @@
+@model List<Device>
+@{
+    ViewData["Title"] = "Devices & CLI Servers";
+    var tab = (string)ViewData["Tab"]!;
+    var connectedCliIds = (HashSet<Guid>)ViewData["ConnectedCliIds"]!;
+}
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <div>
+        <h3 class="mb-0 fw-bold">Devices &amp; CLI Servers</h3>
+        <div class="small text-secondary">Manage LAN devices, NetBird peers, desktop/mobile clients, and enrolled Linux servers</div>
+    </div>
+    <a asp-controller="SetupKeys" asp-action="Index" class="btn btn-sm btn-info fw-semibold">+ Enroll CLI Server</a>
+</div>
+
+<ul class="nav nav-pills mb-3 gap-1">
+    <li class="nav-item"><a class="nav-link py-1 px-3 @(tab == "all" ? "active bg-info text-dark" : "text-secondary")" asp-action="Index" asp-route-tab="all">All</a></li>
+    <li class="nav-item"><a class="nav-link py-1 px-3 @(tab == "cli" ? "active bg-info text-dark" : "text-secondary")" asp-action="Index" asp-route-tab="cli">CLI Servers</a></li>
+    <li class="nav-item"><a class="nav-link py-1 px-3 @(tab == "managed" ? "active bg-info text-dark" : "text-secondary")" asp-action="Index" asp-route-tab="managed">Desktop &amp; Mobile</a></li>
+    <li class="nav-item"><a class="nav-link py-1 px-3 @(tab == "unassigned" ? "active bg-info text-dark" : "text-secondary")" asp-action="Index" asp-route-tab="unassigned">Unassigned LAN</a></li>
+</ul>
+
+<div class="nm-card p-3">
+    <div class="table-responsive">
+        <table class="table table-sm table-dark-nm align-middle mb-0">
+            <thead>
+                <tr class="text-secondary small">
+                    <th>Device</th>
+                    <th>Kind</th>
+                    <th>LAN / NetBird IP</th>
+                    <th>Owner</th>
+                    <th>Mode</th>
+                    <th>Enforcement / Status</th>
+                    <th>Last Seen</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var d in Model)
+                {
+                    bool cliOnline = connectedCliIds.Contains(d.Id);
+                    bool recentlySeen = (DateTime.UtcNow - d.LastSeenUtc).TotalMinutes < 5;
+                    bool bypass = d.MaintenanceBypassUntilUtc.HasValue && d.MaintenanceBypassUntilUtc.Value > DateTime.UtcNow;
+                    <tr>
+                        <td>
+                            <div class="fw-semibold">@d.Name</div>
+                            <div class="small text-secondary">@(d.Hostname ?? d.OsType.ToString()) @if (!string.IsNullOrEmpty(d.AgentVersion)) { <span>· v@d.AgentVersion</span> }</div>
+                        </td>
+                        <td>
+                            <span class="badge @(d.ClientKind == ClientKind.ServerCli ? "bg-primary" : "bg-secondary bg-opacity-50")">@d.ClientKind</span>
+                        </td>
+                        <td class="small">
+                            @if (!string.IsNullOrEmpty(d.LanIp)) { <div><code>@d.LanIp</code></div> }
+                            @if (!string.IsNullOrEmpty(d.NetBirdIp)) { <div><code class="text-info">@d.NetBirdIp</code></div> }
+                        </td>
+                        <td class="small">@(d.OwnerUser?.Username ?? "Unassigned")</td>
+                        <td class="small">
+                            <span class="badge @(d.OverrideMode == DeviceOverrideMode.Blocked ? "badge-deny" : d.OverrideMode == DeviceOverrideMode.Unrestricted ? "badge-allow" : "bg-dark border border-secondary")">@d.OverrideMode</span>
+                            @if (bypass) { <div class="text-warning" style="font-size:0.7rem;">Bypass until @d.MaintenanceBypassUntilUtc!.Value.ToString("HH:mm")</div> }
+                        </td>
+                        <td class="small">
+                            @if (d.ClientKind == ClientKind.ServerCli)
+                            {
+                                <span class="badge @(cliOnline ? "badge-online" : "badge-offline")">@(cliOnline ? "WS ONLINE" : "OFFLINE")</span>
+                                <span class="badge @(d.FirewallActive ? "badge-allow" : "bg-warning text-dark") ms-1">@(d.FirewallActive ? "LOCKED" : "UNLOCKED")</span>
+                            }
+                            else
+                            {
+                                <span class="badge @(recentlySeen ? "badge-online" : "badge-offline")">@(recentlySeen ? "ACTIVE" : "IDLE")</span>
+                            }
+                        </td>
+                        <td class="small text-secondary">@d.LastSeenUtc.ToString("yyyy-MM-dd HH:mm")</td>
+                        <td class="text-end">
+                            <a asp-action="Details" asp-route-id="@d.Id" class="btn btn-sm btn-outline-info py-0 px-2">Manage</a>
+                        </td>
+                    </tr>
+                }
+                @if (!Model.Any())
+                {
+                    <tr><td colspan="8" class="text-center text-secondary py-4">No devices found in this view yet.</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>

@@ -1,0 +1,230 @@
+@{
+    ViewData["Title"] = "Dashboard";
+    var masterMode = (MasterMode)ViewData["MasterMode"]!;
+    var total = (int)ViewData["TotalQueries"]!;
+    var blocked = (int)ViewData["BlockedQueries"]!;
+    var allowed = (int)ViewData["AllowedQueries"]!;
+    var pending = (int)ViewData["PendingRequests"]!;
+    var totalDevices = (int)ViewData["TotalDevices"]!;
+    var cliCount = (int)ViewData["CliServersCount"]!;
+    var onlineCli = (int)ViewData["OnlineCliCount"]!;
+    var recentLogs = (List<DnsQueryLog>)ViewData["RecentLogs"]!;
+    var topLabels = System.Text.Json.JsonSerializer.Serialize(ViewData["TopBlockedLabels"]);
+    var topCounts = System.Text.Json.JsonSerializer.Serialize(ViewData["TopBlockedCounts"]);
+}
+
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
+    <div>
+        <h3 class="mb-0 fw-bold">Firewall Dashboard</h3>
+        <div class="small text-secondary">Real-time default-deny DNS traffic &amp; device control</div>
+    </div>
+
+    <div class="btn-group" role="group" aria-label="Master Mode">
+        @foreach (var mode in new[] { MasterMode.Strict, MasterMode.MonitorOnly, MasterMode.Lockdown })
+        {
+            var isActive = masterMode == mode;
+            var btnClass = mode switch
+            {
+                MasterMode.Strict => isActive ? "btn-info" : "btn-outline-info",
+                MasterMode.MonitorOnly => isActive ? "btn-warning" : "btn-outline-warning",
+                MasterMode.Lockdown => isActive ? "btn-danger" : "btn-outline-danger",
+                _ => "btn-outline-secondary"
+            };
+            <form asp-action="SetMasterMode" method="post" class="d-inline">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="mode" value="@mode" />
+                <button type="submit" class="btn btn-sm @btnClass @(isActive ? "fw-bold" : "")">@mode</button>
+            </form>
+        }
+    </div>
+</div>
+
+<div class="row g-3 mb-4">
+    <div class="col-6 col-xl-3">
+        <div class="nm-card p-3">
+            <div class="small text-secondary">Queries (24h)</div>
+            <div class="nm-kpi-value text-light mt-1">@total.ToString("N0")</div>
+        </div>
+    </div>
+    <div class="col-6 col-xl-3">
+        <div class="nm-card p-3">
+            <div class="small text-secondary">Blocked (24h)</div>
+            <div class="nm-kpi-value text-danger mt-1">@blocked.ToString("N0")</div>
+        </div>
+    </div>
+    <div class="col-6 col-xl-3">
+        <div class="nm-card p-3">
+            <div class="small text-secondary">Allowed (24h)</div>
+            <div class="nm-kpi-value text-success mt-1">@allowed.ToString("N0")</div>
+        </div>
+    </div>
+    <div class="col-6 col-xl-3">
+        <div class="nm-card p-3">
+            <div class="small text-secondary">Devices / CLI Online / Pending</div>
+            <div class="nm-kpi-value text-info mt-1">@totalDevices <span class="fs-6 text-secondary">/ @onlineCli of @cliCount CLI / <a asp-controller="Requests" asp-action="Index" class="text-warning text-decoration-none">@pending req</a></span></div>
+        </div>
+    </div>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-8">
+        <div class="nm-card p-3">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h6 class="mb-0 fw-semibold">Live DNS Traffic Feed</h6>
+                <span class="small text-secondary">New queries appear automatically</span>
+            </div>
+            <div class="table-responsive" style="max-height: 520px; overflow-y: auto;">
+                <table class="table table-sm table-dark-nm align-middle mb-0">
+                    <thead>
+                        <tr class="text-secondary small">
+                            <th>Time</th>
+                            <th>Client IP</th>
+                            <th>Domain</th>
+                            <th>Type</th>
+                            <th>Status</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="live-feed-body">
+                        @foreach (var log in recentLogs)
+                        {
+                            <tr>
+                                <td class="small text-secondary">@log.TimestampUtc.ToString("HH:mm:ss")</td>
+                                <td class="small"><code>@log.ClientIp</code></td>
+                                <td class="text-break">@log.Domain</td>
+                                <td class="small text-secondary">@log.QueryType</td>
+                                <td>
+                                    @if (log.ActionTaken == RuleAction.Allow)
+                                    {
+                                        <span class="badge badge-allow">ALLOW</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="badge badge-deny" title="@log.Reason">BLOCK</span>
+                                    }
+                                </td>
+                                <td class="text-nowrap">
+                                    <form asp-action="QuickAction" method="post" class="d-inline">
+                                        @Html.AntiForgeryToken()
+                                        <input type="hidden" name="domain" value="@log.Domain" />
+                                        <input type="hidden" name="action" value="Allow" />
+                                        <input type="hidden" name="durationMinutes" value="60" />
+                                        <button type="submit" class="btn btn-xs btn-outline-success py-0 px-1" style="font-size:0.72rem;">1h</button>
+                                    </form>
+                                    <form asp-action="QuickAction" method="post" class="d-inline">
+                                        @Html.AntiForgeryToken()
+                                        <input type="hidden" name="domain" value="@log.Domain" />
+                                        <input type="hidden" name="action" value="Allow" />
+                                        <button type="submit" class="btn btn-xs btn-outline-info py-0 px-1" style="font-size:0.72rem;">Allow</button>
+                                    </form>
+                                    <form asp-action="QuickAction" method="post" class="d-inline">
+                                        @Html.AntiForgeryToken()
+                                        <input type="hidden" name="domain" value="@log.Domain" />
+                                        <input type="hidden" name="action" value="Deny" />
+                                        <button type="submit" class="btn btn-xs btn-outline-danger py-0 px-1" style="font-size:0.72rem;">Block</button>
+                                    </form>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-4">
+        <div class="nm-card p-3">
+            <h6 class="fw-semibold mb-3">Top Blocked Domains (24h)</h6>
+            <canvas id="topBlockedChart" height="280"></canvas>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+    <script>
+        (function () {
+            const labels = @Html.Raw(topLabels);
+            const counts = @Html.Raw(topCounts);
+            const ctx = document.getElementById('topBlockedChart');
+            if (ctx && labels.length > 0) {
+                new Chart(ctx, {
+                    type: 'bar',
+                    data: {
+                        labels: labels,
+                        datasets: [{
+                            label: 'Blocked',
+                            data: counts,
+                            backgroundColor: 'rgba(239, 68, 68, 0.65)',
+                            borderColor: '#ef4444',
+                            borderWidth: 1
+                        }]
+                    },
+                    options: {
+                        indexAxis: 'y',
+                        plugins: { legend: { display: false } },
+                        scales: {
+                            x: { ticks: { color: '#94a3b8' }, grid: { color: '#253049' } },
+                            y: { ticks: { color: '#e5e7eb', font: { size: 11 } }, grid: { display: false } }
+                        }
+                    }
+                });
+            }
+
+            // Native WebSocket live feed
+            const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+            const dot = document.getElementById('ws-indicator');
+            const tbody = document.getElementById('live-feed-body');
+            const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
+
+            function connect() {
+                const ws = new WebSocket(proto + location.host + '/ws/events');
+                ws.onopen = () => dot && dot.classList.add('connected');
+                ws.onclose = () => {
+                    dot && dot.classList.remove('connected');
+                    setTimeout(connect, 3000);
+                };
+                ws.onmessage = (ev) => {
+                    try {
+                        const msg = JSON.parse(ev.data);
+                        if (msg.type !== 'dns.query' || !tbody) return;
+                        const p = msg.payload;
+                        const t = new Date(msg.timestampUtc).toTimeString().slice(0, 8);
+                        const badge = p.actionTaken === 'Allow'
+                            ? '<span class="badge badge-allow">ALLOW</span>'
+                            : '<span class="badge badge-deny" title="' + esc(p.reason) + '">BLOCK</span>';
+                        const tr = document.createElement('tr');
+                        tr.innerHTML =
+                            '<td class="small text-secondary">' + t + '</td>' +
+                            '<td class="small"><code>' + esc(p.clientIp) + '</code></td>' +
+                            '<td class="text-break">' + esc(p.domain) + '</td>' +
+                            '<td class="small text-secondary">' + esc(p.queryType) + '</td>' +
+                            '<td>' + badge + '</td>' +
+                            '<td class="text-nowrap">' +
+                            quickForm(p.domain, 'Allow', 60, '1h', 'btn-outline-success') + ' ' +
+                            quickForm(p.domain, 'Allow', '', 'Allow', 'btn-outline-info') + ' ' +
+                            quickForm(p.domain, 'Deny', '', 'Block', 'btn-outline-danger') +
+                            '</td>';
+                        tbody.insertBefore(tr, tbody.firstChild);
+                        while (tbody.children.length > 60) tbody.removeChild(tbody.lastChild);
+                    } catch { }
+                };
+            }
+
+            function quickForm(domain, action, dur, label, cls) {
+                return '<form method="post" action="/Dashboard/QuickAction" class="d-inline">' +
+                    '<input type="hidden" name="__RequestVerificationToken" value="' + esc(token) + '" />' +
+                    '<input type="hidden" name="domain" value="' + esc(domain) + '" />' +
+                    '<input type="hidden" name="action" value="' + esc(action) + '" />' +
+                    (dur ? '<input type="hidden" name="durationMinutes" value="' + dur + '" />' : '') +
+                    '<button type="submit" class="btn btn-xs ' + cls + ' py-0 px-1" style="font-size:0.72rem;">' + label + '</button></form>';
+            }
+
+            function esc(s) {
+                return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+            }
+
+            connect();
+        })();
+    </script>
+}

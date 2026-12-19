@@ -1,0 +1,16 @@
+.git
+.env
+.env.*
+!.env.example
+**/bin/
+**/obj/
+**/TestResults/
+pg_data/
+caddy_data/
+caddy_config/
+netbird_data/
+agent-rust/target/
+mobile-flutter/.dart_tool/
+mobile-flutter/build/
+docs/
+README.md

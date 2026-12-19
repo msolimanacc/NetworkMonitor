@@ -1,0 +1,111 @@
+:root {
+    --nm-bg: #0b0f19;
+    --nm-surface: #111827;
+    --nm-card: #161f33;
+    --nm-border: #253049;
+    --nm-text: #e5e7eb;
+    --nm-muted: #94a3b8;
+    --nm-accent: #38bdf8;
+    --nm-allow: #10b981;
+    --nm-deny: #ef4444;
+    --nm-warn: #f59e0b;
+}
+
+body {
+    background-color: var(--nm-bg);
+    color: var(--nm-text);
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-size: 0.92rem;
+}
+
+.nm-sidebar {
+    width: 240px;
+    min-height: 100vh;
+    background-color: var(--nm-surface);
+    border-right: 1px solid var(--nm-border);
+    flex-shrink: 0;
+}
+
+.nm-sidebar .nav-link {
+    color: var(--nm-muted);
+    border-radius: 0.5rem;
+    padding: 0.55rem 0.85rem;
+    margin-bottom: 0.2rem;
+    font-weight: 500;
+}
+
+.nm-sidebar .nav-link:hover,
+.nm-sidebar .nav-link.active {
+    background-color: rgba(56, 189, 248, 0.12);
+    color: var(--nm-accent);
+}
+
+.nm-card {
+    background-color: var(--nm-card);
+    border: 1px solid var(--nm-border);
+    border-radius: 0.75rem;
+}
+
+.nm-kpi-value {
+    font-size: 1.75rem;
+    font-weight: 700;
+    line-height: 1.1;
+}
+
+.table-dark-nm {
+    --bs-table-bg: transparent;
+    --bs-table-border-color: var(--nm-border);
+    --bs-table-hover-bg: rgba(255, 255, 255, 0.03);
+}
+
+.badge-allow {
+    background-color: rgba(16, 185, 129, 0.18);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.badge-deny {
+    background-color: rgba(239, 68, 68, 0.18);
+    color: #f87171;
+    border: 1px solid rgba(239, 68, 68, 0.35);
+}
+
+.badge-online {
+    background-color: rgba(16, 185, 129, 0.2);
+    color: #34d399;
+}
+
+.badge-offline {
+    background-color: rgba(148, 163, 184, 0.2);
+    color: #94a3b8;
+}
+
+.ws-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    display: inline-block;
+    background-color: #64748b;
+}
+
+.ws-dot.connected {
+    background-color: #10b981;
+    box-shadow: 0 0 8px #10b981;
+}
+
+.form-control, .form-select {
+    background-color: #0f172a;
+    border-color: var(--nm-border);
+    color: var(--nm-text);
+}
+
+.form-control:focus, .form-select:focus {
+    background-color: #0f172a;
+    color: var(--nm-text);
+    border-color: var(--nm-accent);
+    box-shadow: 0 0 0 0.2rem rgba(56, 189, 248, 0.15);
+}
+
+code {
+    color: #7dd3fc;
+}

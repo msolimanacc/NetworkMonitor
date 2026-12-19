@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/server/">
+    <Project Path="server/NetworkMonitor.Core/NetworkMonitor.Core.csproj" />
+    <Project Path="server/NetworkMonitor.Infrastructure/NetworkMonitor.Infrastructure.csproj" />
+    <Project Path="server/NetworkMonitor.Web/NetworkMonitor.Web.csproj" />
+    <Project Path="server/NetworkMonitor.Tests/NetworkMonitor.Tests.csproj" />
+  </Folder>
+</Solution>

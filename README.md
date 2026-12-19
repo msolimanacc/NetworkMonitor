@@ -1,0 +1,39 @@
+# NetworkMonitor
+
+Self-hosted, **default-deny home internet firewall and traffic monitoring platform** built to control home LAN devices, remote devices (4G/5G via self-hosted **NetBird** mesh VPN), and home Linux servers from one central **.NET 11 ASP.NET Core MVC** admin server running in **Docker Compose** on a **Proxmox VE LXC**.
+
+> **Block Everything by Default:** No domain or website resolves until explicitly allowed by an Admin rule, a Service Preset, or a logged-in client with permission.
+
+## Platform Architecture (3 Phases)
+
+| Phase | Component | Stack | Status |
+|---|---|---|---|
+| **Phase 1** | Central Server, Admin-Only MVC Portal, Default-Deny DNS Gatekeeper (`:53`), Client REST/JWT/WebSocket API, CLI Setup-Key Management & Docker Compose Stack | `.NET 11` (`net11.0`), ASP.NET Core MVC, PostgreSQL 17, Caddy, NetBird | **Implemented** |
+| **Phase 2** | Desktop Anti-Bypass Agent & Headless Server CLI (`netmon-core`, `netmon-daemon`, `netmon-cli`, `netmon-ui`) | Rust (`nftables` / WFP / `pf` + `egui` tray UI) | [Blueprint Ready](docs/phase2-rust-desktop-agent.md) |
+| **Phase 3** | Ultra-Lightweight Mobile & Tablet Control App (Android 7+, iOS 13+, iPadOS 13+) paired with official NetBird Always-on VPN | Flutter | [Blueprint Ready](docs/phase3-flutter-mobile-app.md) |
+
+## Key Features (Phase 1)
+
+- **Default-Deny DNS Gatekeeper (`:53` UDP/TCP)** with lock-free in-memory policy snapshot, wildcard (`*.example.com`) & exact domain matching, timed allows (`15m`, `1h`, `24h`, forever), `0.0.0.0`/`::` or `NXDOMAIN` responses with short `5s` TTL (stops secondary-DNS fallback), and built-in DoH canary blocking.
+- **8-Tier Hierarchical Policy Precedence:** System Anti-Lockout → Master Mode (`Strict` / `MonitorOnly` / `Lockdown`) → Admin Global Hard-Block → Admin Global Hard-Allow → Device Override / Timed Maintenance Bypass → Per-Device & Per-User Rules (`Deny > Allow`) → Built-in DoH Canary Block → Default Deny.
+- **Built-in Service Presets** for home apps (`youtube`, `whatsapp`, `netflix`, `github`, `microsoft`, `apple`, `google-core`, `telegram`, `zoom`, `spotify`) and Linux servers (`debian-ubuntu-apt`, `docker-hub`, `proxmox-updates`, `ntp-time`, `cloudflare`).
+- **Admin-Only Dark-Mode MVC Portal** with live WebSocket feed, one-click Allow/Hard-Block, Chart.js top blocked domains, device/user management, approval request queue, filterable PostgreSQL logs, and optional **NetBird Management API** peer sync.
+- **NetBird-Style CLI Server Management:** Generate one-off or reusable Setup Keys (`nm_sk_*`), enroll headless home servers via `POST /api/v1/cli/enroll` (receiving revocable `nm_dt_*` machine tokens), monitor online/firewall health, and push instant remote commands (`sync_policy`, `set_enforcement`, `revoke`) over WebSocket.
+- **Upstream DoH Resolution** (`https://1.1.1.1/dns-query`, `https://9.9.9.9/dns-query` by IP) with UDP/TCP fallback and TTL response cache.
+- **Docker Compose Deployment** designed for Proxmox VE LXC (`postgres:17-alpine`, `netmon-server`, `caddy:2-alpine`, `netbirdio/netbird:latest`) using `network_mode: host` so every real `192.0.2.x` LAN IP and `100.x.y.z` NetBird IP is preserved.
+
+## Quick Start (Docker Compose)
+
+```bash
+cp .env.example .env
+# Edit .env with strong passwords, JWT secret, and optional NetBird setup key
+docker compose up -d --build
+```
+
+Then open `http://<LXC-IP>` and log in with your configured Admin credentials.
+
+For complete Proxmox VE LXC, consumer router (`192.0.2.1`), and NetBird VPS setup instructions, see [docs/deployment.md](docs/deployment.md).
+
+## Documentation
+
+All architecture decisions, database schema, API contracts, and Phase 2/3 blueprints live in [`docs/`](docs/README.md).

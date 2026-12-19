@@ -1,0 +1,73 @@
+@model Dictionary<string, string>
+@{
+    ViewData["Title"] = "Settings & NetBird";
+    string Get(string key, string fallback = "") => Model.TryGetValue(key, out var v) ? v : fallback;
+}
+
+<h3 class="mb-1 fw-bold">Settings &amp; NetBird Sync</h3>
+<div class="small text-secondary mb-4">Configure DNS Gatekeeper behavior, upstream DoH resolvers, log retention, and optional NetBird Management API peer sync</div>
+
+<div class="nm-card p-4 mb-4">
+    <form asp-action="Save" method="post">
+        @Html.AntiForgeryToken()
+        <div class="row g-3 mb-3">
+            <div class="col-md-4">
+                <label class="form-label small text-secondary">Blocked Response Mode</label>
+                <select name="blockedResponseMode" class="form-select form-select-sm">
+                    <option value="ZeroIp" selected="@(Get(SettingKeys.BlockedResponseMode) == "ZeroIp")">ZeroIp (0.0.0.0 / ::)</option>
+                    <option value="NxDomain" selected="@(Get(SettingKeys.BlockedResponseMode) == "NxDomain")">NXDOMAIN</option>
+                </select>
+            </div>
+            <div class="col-md-4">
+                <label class="form-label small text-secondary">Blocked TTL (seconds)</label>
+                <input type="number" name="blockedTtlSeconds" class="form-control form-control-sm" value="@Get(SettingKeys.BlockedTtlSeconds, "5")" min="1" max="300" />
+            </div>
+            <div class="col-md-4">
+                <label class="form-label small text-secondary">Log Retention (days)</label>
+                <input type="number" name="logRetentionDays" class="form-control form-control-sm" value="@Get(SettingKeys.LogRetentionDays, "30")" min="1" max="365" />
+            </div>
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label small text-secondary">Upstream DoH Servers (comma-separated, IP URLs recommended to prevent bootstrap deadlocks)</label>
+            <input type="text" name="upstreamDoHServers" class="form-control form-control-sm" value="@Get(SettingKeys.UpstreamDoHServers)" />
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label small text-secondary">Upstream UDP Fallback Servers (comma-separated host:port)</label>
+            <input type="text" name="upstreamUdpServers" class="form-control form-control-sm" value="@Get(SettingKeys.UpstreamUdpServers)" />
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label small text-secondary">Anti-Lockout Protected Domains (comma-separated, e.g. your NetBird VPS hostname)</label>
+            <input type="text" name="protectedDomains" class="form-control form-control-sm" value="@Get(SettingKeys.ProtectedDomains)" placeholder="netbird.yourdomain.com" />
+        </div>
+
+        <hr class="border-secondary border-opacity-25 my-4" />
+        <h6 class="fw-semibold mb-3">Optional NetBird Management API Integration</h6>
+
+        <div class="row g-3 mb-4">
+            <div class="col-md-6">
+                <label class="form-label small text-secondary">NetBird Management API URL</label>
+                <input type="url" name="netBirdApiUrl" class="form-control form-control-sm" value="@Get(SettingKeys.NetBirdApiUrl)" placeholder="https://netbird.yourdomain.com" />
+            </div>
+            <div class="col-md-6">
+                <label class="form-label small text-secondary">Personal Access Token (leave blank to keep existing)</label>
+                <input type="password" name="netBirdApiToken" class="form-control form-control-sm" placeholder="@(string.IsNullOrEmpty(Get(SettingKeys.NetBirdApiToken)) ? "Not configured" : "•••••••• (configured)")" />
+            </div>
+        </div>
+
+        <button type="submit" class="btn btn-sm btn-info fw-semibold px-4">Save Settings</button>
+    </form>
+</div>
+
+<div class="nm-card p-3 d-flex justify-content-between align-items-center">
+    <div>
+        <div class="fw-semibold">Manual NetBird Peer Sync</div>
+        <div class="small text-secondary">Automatically runs every 60 seconds when URL and Token are configured.</div>
+    </div>
+    <form asp-action="SyncNetBird" method="post">
+        @Html.AntiForgeryToken()
+        <button type="submit" class="btn btn-sm btn-outline-info">Sync Peers Now</button>
+    </form>
+</div>

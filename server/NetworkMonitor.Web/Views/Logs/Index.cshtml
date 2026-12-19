@@ -1,0 +1,82 @@
+@model List<DnsQueryLog>
+@{
+    ViewData["Title"] = "Query Logs";
+    var search = (string?)ViewData["Search"];
+    var action = (RuleAction?)ViewData["Action"];
+    var deviceId = (Guid?)ViewData["DeviceId"];
+    var page = (int)ViewData["Page"]!;
+    var totalPages = (int)ViewData["TotalPages"]!;
+    var totalCount = (int)ViewData["TotalCount"]!;
+    var devices = (List<Device>)ViewData["Devices"]!;
+}
+
+<h3 class="mb-1 fw-bold">DNS Query Logs</h3>
+<div class="small text-secondary mb-3">@totalCount.ToString("N0") total matching queries in PostgreSQL</div>
+
+<form method="get" class="nm-card p-3 mb-3 row g-2 align-items-end">
+    <div class="col-md-4">
+        <label class="form-label small text-secondary">Domain / IP</label>
+        <input type="text" name="search" class="form-control form-control-sm" value="@search" placeholder="Search domain or client IP..." />
+    </div>
+    <div class="col-md-3">
+        <label class="form-label small text-secondary">Device</label>
+        <select name="deviceId" class="form-select form-select-sm">
+            <option value="">All Devices</option>
+            @foreach (var d in devices)
+            {
+                <option value="@d.Id" selected="@(deviceId == d.Id)">@d.Name</option>
+            }
+        </select>
+    </div>
+    <div class="col-md-3">
+        <label class="form-label small text-secondary">Action</label>
+        <select name="action" class="form-select form-select-sm">
+            <option value="">All</option>
+            <option value="Deny" selected="@(action == RuleAction.Deny)">Blocked</option>
+            <option value="Allow" selected="@(action == RuleAction.Allow)">Allowed</option>
+        </select>
+    </div>
+    <div class="col-md-2">
+        <button type="submit" class="btn btn-sm btn-info w-100 fw-semibold">Filter</button>
+    </div>
+</form>
+
+<div class="nm-card p-3">
+    <div class="table-responsive">
+        <table class="table table-sm table-dark-nm mb-2">
+            <thead>
+                <tr class="text-secondary small">
+                    <th>Timestamp (UTC)</th>
+                    <th>Client IP</th>
+                    <th>Domain</th>
+                    <th>Type</th>
+                    <th>Action</th>
+                    <th>Reason</th>
+                    <th>Latency</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var l in Model)
+                {
+                    <tr>
+                        <td class="small text-secondary text-nowrap">@l.TimestampUtc.ToString("yyyy-MM-dd HH:mm:ss")</td>
+                        <td class="small"><code>@l.ClientIp</code></td>
+                        <td class="small text-break">@l.Domain</td>
+                        <td class="small text-secondary">@l.QueryType</td>
+                        <td><span class="badge @(l.ActionTaken == RuleAction.Allow ? "badge-allow" : "badge-deny")">@l.ActionTaken</span></td>
+                        <td class="small text-secondary">@l.Reason</td>
+                        <td class="small text-secondary">@l.LatencyMs ms</td>
+                    </tr>
+                }
+                @if (!Model.Any()) { <tr><td colspan="7" class="text-center text-secondary py-4">No matching logs.</td></tr> }
+            </tbody>
+        </table>
+    </div>
+    <div class="d-flex justify-content-between align-items-center small text-secondary">
+        <span>Page @(page) of @(totalPages)</span>
+        <div class="btn-group btn-group-sm">
+            <a class="btn btn-outline-secondary @(page <= 1 ? "disabled" : "")" asp-route-page="@(page - 1)" asp-route-search="@search" asp-route-action="@action" asp-route-deviceId="@deviceId">Prev</a>
+            <a class="btn btn-outline-secondary @(page >= totalPages ? "disabled" : "")" asp-route-page="@(page + 1)" asp-route-search="@search" asp-route-action="@action" asp-route-deviceId="@deviceId">Next</a>
+        </div>
+    </div>
+</div>

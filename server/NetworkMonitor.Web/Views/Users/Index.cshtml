@@ -1,0 +1,86 @@
+@model List<AppUser>
+@{
+    ViewData["Title"] = "Users";
+}
+
+<h3 class="mb-1 fw-bold">Users</h3>
+<div class="small text-secondary mb-4">Manage Admin and client app accounts (Rust desktop &amp; Flutter mobile)</div>
+
+<div class="nm-card p-3 mb-4">
+    <h6 class="fw-semibold mb-3">Create User</h6>
+    <form asp-action="Create" method="post">
+        @Html.AntiForgeryToken()
+        <div class="row g-2 align-items-end">
+            <div class="col-md-3">
+                <label class="form-label small text-secondary">Username</label>
+                <input type="text" name="username" class="form-control form-control-sm" required />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label small text-secondary">Password</label>
+                <input type="password" name="password" class="form-control form-control-sm" required />
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small text-secondary">Role</label>
+                <select name="role" class="form-select form-select-sm">
+                    <option value="User">User (Client Apps)</option>
+                    <option value="Admin">Admin</option>
+                </select>
+            </div>
+            <div class="col-md-2">
+                <div class="form-check mb-1">
+                    <input class="form-check-input" type="checkbox" name="canSelfApprove" value="true" id="selfApprove" checked />
+                    <label class="form-check-label small" for="selfApprove">Can Self-Approve</label>
+                </div>
+            </div>
+            <div class="col-md-2">
+                <button type="submit" class="btn btn-sm btn-info w-100 fw-semibold">Create User</button>
+            </div>
+        </div>
+    </form>
+</div>
+
+<div class="nm-card p-3">
+    <table class="table table-sm table-dark-nm align-middle mb-0">
+        <thead>
+            <tr class="text-secondary small">
+                <th>Username</th>
+                <th>Role</th>
+                <th>Permission</th>
+                <th>Devices</th>
+                <th class="text-end">Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var u in Model)
+            {
+                <tr>
+                    <td class="fw-semibold">@u.Username</td>
+                    <td><span class="badge @(u.Role == UserRole.Admin ? "bg-info text-dark" : "bg-secondary bg-opacity-50")">@u.Role</span></td>
+                    <td>
+                        <form asp-action="ToggleSelfApprove" method="post" class="d-inline">
+                            @Html.AntiForgeryToken()
+                            <input type="hidden" name="id" value="@u.Id" />
+                            <button type="submit" class="btn btn-sm @(u.CanSelfApprove ? "btn-outline-success" : "btn-outline-warning") py-0 px-2">
+                                @(u.CanSelfApprove ? "Self-Approve" : "Request-Only")
+                            </button>
+                        </form>
+                    </td>
+                    <td class="small">@u.Devices.Count</td>
+                    <td class="text-end">
+                        <form asp-action="ResetPassword" method="post" class="d-inline-flex gap-1 align-items-center me-2">
+                            @Html.AntiForgeryToken()
+                            <input type="hidden" name="id" value="@u.Id" />
+                            <input type="password" name="newPassword" class="form-control form-control-sm" style="width:130px;" placeholder="New password" required />
+                            <button type="submit" class="btn btn-sm btn-outline-info py-0 px-2">Reset</button>
+                        </form>
+                        <form asp-action="RevokeSessions" method="post" class="d-inline">
+                            @Html.AntiForgeryToken()
+                            <input type="hidden" name="id" value="@u.Id" />
+                            <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2">Revoke Tokens</button>
+                        </form>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>

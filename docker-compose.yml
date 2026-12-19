@@ -1,0 +1,83 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: netmon-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-networkmonitor}
+      POSTGRES_USER: ${POSTGRES_USER:-netmon}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-netmon} -d ${POSTGRES_DB:-networkmonitor}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  netmon-server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    container_name: netmon-server
+    restart: unless-stopped
+    network_mode: host
+    cap_add:
+      - NET_BIND_SERVICE
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://127.0.0.1:8080
+      ConnectionStrings__DefaultConnection: Host=127.0.0.1;Port=5432;Database=${POSTGRES_DB:-networkmonitor};Username=${POSTGRES_USER:-netmon};Password=${POSTGRES_PASSWORD}
+      Admin__Username: ${ADMIN_USERNAME:-admin}
+      Admin__Password: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?Set JWT_SIGNING_KEY (32+ chars) in .env}
+      Dns__Enabled: "true"
+      Dns__BindAddress: "0.0.0.0"
+      Dns__Port: "53"
+      Dns__UpstreamDoHServers: ${NETMON_DOH_SERVERS:-https://1.1.1.1/dns-query,https://9.9.9.9/dns-query}
+      Dns__UpstreamUdpServers: ${NETMON_UDP_SERVERS:-1.1.1.1:53,9.9.9.9:53}
+      Dns__LogRetentionDays: ${NETMON_LOG_RETENTION_DAYS:-30}
+      Dns__ProtectedDomains: ${NETMON_PROTECTED_DOMAINS:-}
+      NetBird__ApiUrl: ${NETBIRD_API_URL:-}
+      NetBird__ApiToken: ${NETBIRD_API_TOKEN:-}
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: netmon-caddy
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      - netmon-server
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  netbird:
+    image: netbirdio/netbird:latest
+    container_name: netmon-netbird
+    restart: unless-stopped
+    network_mode: host
+    hostname: ${NETBIRD_HOSTNAME:-netmon-server}
+    cap_add:
+      - NET_ADMIN
+      - SYS_ADMIN
+      - SYS_RESOURCE
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      NB_MANAGEMENT_URL: ${NB_MANAGEMENT_URL:-}
+      NB_SETUP_KEY: ${NB_SETUP_KEY:-}
+    volumes:
+      - netbird_data:/etc/netbird
+
+volumes:
+  pg_data:
+  caddy_data:
+  caddy_config:
+  netbird_data:

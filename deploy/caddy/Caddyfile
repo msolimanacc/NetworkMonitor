@@ -1,0 +1,10 @@
+# Default: Zero-config HTTP over LAN and NetBird WireGuard tunnel.
+# Caddy automatically proxies standard WebSockets (/ws/events).
+:80 {
+	reverse_proxy 127.0.0.1:8080
+}
+
+# Optional: Automatic Let's Encrypt HTTPS if you point a domain to this LXC.
+# netmon.yourdomain.com {
+# 	reverse_proxy 127.0.0.1:8080
+# }

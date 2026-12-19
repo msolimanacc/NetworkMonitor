@@ -1,0 +1,8 @@
+@{
+    ViewData["Title"] = "Access Denied";
+}
+<div class="nm-card p-4 text-center mt-5 mx-auto" style="max-width: 480px;">
+    <h4 class="text-danger mb-2">Administrator Access Required</h4>
+    <p class="text-secondary mb-3">The web console is restricted to Administrators. Use the NetworkMonitor desktop or mobile app to manage your own devices.</p>
+    <a asp-controller="Account" asp-action="Login" class="btn btn-outline-info btn-sm">Back to Login</a>
+</div>

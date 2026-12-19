@@ -1,0 +1,110 @@
+@model List<SetupKey>
+@{
+    ViewData["Title"] = "CLI Setup Keys";
+    var serverPresets = (List<ServicePresetDefinition>)ViewData["ServerPresets"]!;
+}
+
+<h3 class="mb-1 fw-bold">CLI Setup Keys</h3>
+<div class="small text-secondary mb-4">NetBird-style enrollment keys for headless home Linux servers running <code>netmon-cli</code></div>
+
+@if (TempData["NewSetupKey"] is string rawKey)
+{
+    var serverUrl = (string?)TempData["ServerUrl"] ?? "http://<LXC-IP>";
+    <div class="alert alert-info border-info">
+        <div class="fw-bold mb-1">Setup Key Created: @TempData["NewSetupKeyName"] (Copy Now — Shown Once!)</div>
+        <div class="mb-2"><code>@rawKey</code></div>
+        <div class="small text-light mb-1">Enroll your server with:</div>
+        <pre class="bg-dark text-info p-2 rounded mb-0 small">sudo netmon-cli up --server @serverUrl --setup-key @rawKey</pre>
+    </div>
+}
+
+<div class="nm-card p-3 mb-4">
+    <h6 class="fw-semibold mb-3">Generate New Setup Key</h6>
+    <form asp-action="Create" method="post">
+        @Html.AntiForgeryToken()
+        <div class="row g-2 mb-3">
+            <div class="col-md-3">
+                <label class="form-label small text-secondary">Key Name</label>
+                <input type="text" name="name" class="form-control form-control-sm" placeholder="e.g. Proxmox Lab Servers" required />
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small text-secondary">Type</label>
+                <select name="isReusable" class="form-select form-select-sm">
+                    <option value="false">One-Off (1 server)</option>
+                    <option value="true">Reusable</option>
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small text-secondary">Max Uses</label>
+                <input type="number" name="maxUses" class="form-control form-control-sm" min="1" placeholder="Unlimited" />
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small text-secondary">Expires (Days)</label>
+                <input type="number" name="expiresInDays" class="form-control form-control-sm" min="1" value="30" />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label small text-secondary">Default Override Mode</label>
+                <select name="defaultOverrideMode" class="form-select form-select-sm">
+                    <option value="Strict">Strict (Default-Deny)</option>
+                    <option value="Inherit">Inherit</option>
+                    <option value="Unrestricted">Unrestricted</option>
+                </select>
+            </div>
+        </div>
+        <div class="mb-3">
+            <label class="form-label small text-secondary d-block">Auto-Assign Server Presets on Enrollment</label>
+            <div class="d-flex gap-3 flex-wrap">
+                @foreach (var p in serverPresets)
+                {
+                    <div class="form-check form-check-inline">
+                        <input class="form-check-input" type="checkbox" name="autoPresets" value="@p.Key" id="preset_@p.Key" />
+                        <label class="form-check-label small" for="preset_@p.Key">@p.DisplayName</label>
+                    </div>
+                }
+            </div>
+        </div>
+        <button type="submit" class="btn btn-sm btn-info fw-semibold">Generate Setup Key</button>
+    </form>
+</div>
+
+<div class="nm-card p-3">
+    <h6 class="fw-semibold mb-3">Existing Setup Keys</h6>
+    <table class="table table-sm table-dark-nm align-middle mb-0">
+        <thead>
+            <tr class="text-secondary small">
+                <th>Name</th>
+                <th>Prefix</th>
+                <th>Type</th>
+                <th>Uses</th>
+                <th>Auto Presets</th>
+                <th>Status</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var k in Model)
+            {
+                bool active = k.CanEnroll(DateTime.UtcNow);
+                <tr>
+                    <td class="fw-semibold">@k.Name</td>
+                    <td><code>@k.KeyPrefix</code></td>
+                    <td class="small">@(k.IsReusable ? "Reusable" : "One-Off")</td>
+                    <td class="small">@k.UsedCount / @(k.MaxUses?.ToString() ?? "∞")</td>
+                    <td class="small text-secondary">@(string.IsNullOrEmpty(k.AutoAssignPresetsCsv) ? "—" : k.AutoAssignPresetsCsv)</td>
+                    <td><span class="badge @(active ? "badge-allow" : "badge-deny")">@(k.IsRevoked ? "REVOKED" : active ? "ACTIVE" : "EXPIRED/USED")</span></td>
+                    <td class="text-end">
+                        @if (!k.IsRevoked)
+                        {
+                            <form asp-action="Revoke" method="post" class="d-inline">
+                                @Html.AntiForgeryToken()
+                                <input type="hidden" name="id" value="@k.Id" />
+                                <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2">Revoke</button>
+                            </form>
+                        }
+                    </td>
+                </tr>
+            }
+            @if (!Model.Any()) { <tr><td colspan="7" class="text-center text-secondary py-4">No setup keys created yet.</td></tr> }
+        </tbody>
+    </table>
+</div>

@@ -1,0 +1,40 @@
+# Environment & secrets (NEVER commit real .env files)
+.env
+.env.*
+!.env.example
+
+# .NET / C#
+bin/
+obj/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+.idea/
+TestResults/
+*.trx
+*.coverage
+
+# Docker persistent volumes
+pg_data/
+caddy_data/
+caddy_config/
+netbird_data/
+
+# Rust (Phase 2)
+agent-rust/target/
+target/
+
+# Flutter / Dart (Phase 3)
+mobile-flutter/.dart_tool/
+mobile-flutter/build/
+mobile-flutter/.flutter-plugins*
+mobile-flutter/ios/Pods/
+mobile-flutter/android/.gradle/
+
+# OS & misc
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
