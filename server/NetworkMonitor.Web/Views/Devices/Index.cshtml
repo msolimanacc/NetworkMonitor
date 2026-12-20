@@ -5,34 +5,43 @@
     var connectedCliIds = (HashSet<Guid>)ViewData["ConnectedCliIds"]!;
 }
 
-<div class="d-flex justify-content-between align-items-center mb-3">
+<div class="nm-page-header">
     <div>
-        <h3 class="mb-0 fw-bold">Devices &amp; CLI Servers</h3>
-        <div class="small text-secondary">Manage LAN devices, NetBird peers, desktop/mobile clients, and enrolled Linux servers</div>
+        <h1 class="nm-page-title">Devices &amp; CLI Servers</h1>
+        <p class="nm-page-subtitle">Manage LAN devices, NetBird peers, desktop and mobile clients, and enrolled Linux servers.</p>
     </div>
-    <a asp-controller="SetupKeys" asp-action="Index" class="btn btn-sm btn-info fw-semibold">+ Enroll CLI Server</a>
+    <a asp-controller="SetupKeys" asp-action="Index" class="nm-btn nm-btn-primary">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="12" y1="5" x2="12" y2="19" />
+            <line x1="5" y1="12" x2="19" y2="12" />
+        </svg>
+        <span>Enroll CLI Server</span>
+    </a>
 </div>
 
-<ul class="nav nav-pills mb-3 gap-1">
-    <li class="nav-item"><a class="nav-link py-1 px-3 @(tab == "all" ? "active bg-info text-dark" : "text-secondary")" asp-action="Index" asp-route-tab="all">All</a></li>
-    <li class="nav-item"><a class="nav-link py-1 px-3 @(tab == "cli" ? "active bg-info text-dark" : "text-secondary")" asp-action="Index" asp-route-tab="cli">CLI Servers</a></li>
-    <li class="nav-item"><a class="nav-link py-1 px-3 @(tab == "managed" ? "active bg-info text-dark" : "text-secondary")" asp-action="Index" asp-route-tab="managed">Desktop &amp; Mobile</a></li>
-    <li class="nav-item"><a class="nav-link py-1 px-3 @(tab == "unassigned" ? "active bg-info text-dark" : "text-secondary")" asp-action="Index" asp-route-tab="unassigned">Unassigned LAN</a></li>
-</ul>
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <nav class="nm-segmented" aria-label="Filter devices">
+        <a class="nm-seg-btn @(tab == "all" ? "is-active-brand" : "")" aria-current="@(tab == "all" ? "page" : null)" asp-action="Index" asp-route-tab="all">All</a>
+        <a class="nm-seg-btn @(tab == "cli" ? "is-active-brand" : "")" aria-current="@(tab == "cli" ? "page" : null)" asp-action="Index" asp-route-tab="cli">CLI Servers</a>
+        <a class="nm-seg-btn @(tab == "managed" ? "is-active-brand" : "")" aria-current="@(tab == "managed" ? "page" : null)" asp-action="Index" asp-route-tab="managed">Desktop &amp; Mobile</a>
+        <a class="nm-seg-btn @(tab == "unassigned" ? "is-active-brand" : "")" aria-current="@(tab == "unassigned" ? "page" : null)" asp-action="Index" asp-route-tab="unassigned">Unassigned LAN</a>
+    </nav>
+    <span class="small nm-text-secondary nm-tabular">@Model.Count.ToString("N0") @(Model.Count == 1 ? "device" : "devices")</span>
+</div>
 
-<div class="nm-card p-3">
-    <div class="table-responsive">
-        <table class="table table-sm table-dark-nm align-middle mb-0">
+<section class="nm-panel" aria-label="Device inventory">
+    <div class="nm-table-wrap">
+        <table class="nm-table">
             <thead>
-                <tr class="text-secondary small">
+                <tr>
                     <th>Device</th>
                     <th>Kind</th>
                     <th>LAN / NetBird IP</th>
                     <th>Owner</th>
                     <th>Mode</th>
                     <th>Enforcement / Status</th>
-                    <th>Last Seen</th>
-                    <th></th>
+                    <th>Last Seen (UTC)</th>
+                    <th class="text-end">Actions</th>
                 </tr>
             </thead>
             <tbody>
@@ -43,43 +52,83 @@
                     bool bypass = d.MaintenanceBypassUntilUtc.HasValue && d.MaintenanceBypassUntilUtc.Value > DateTime.UtcNow;
                     <tr>
                         <td>
-                            <div class="fw-semibold">@d.Name</div>
-                            <div class="small text-secondary">@(d.Hostname ?? d.OsType.ToString()) @if (!string.IsNullOrEmpty(d.AgentVersion)) { <span>· v@d.AgentVersion</span> }</div>
+                            <div class="fw-semibold" style="color: var(--nm-text);">@d.Name</div>
+                            <div class="nm-text-muted" style="font-size:0.75rem;">
+                                @(d.Hostname ?? d.OsType.ToString())
+                                @if (!string.IsNullOrEmpty(d.AgentVersion))
+                                {
+                                    <span class="nm-mono nm-tabular" translate="no"> (v@d.AgentVersion)</span>
+                                }
+                            </div>
                         </td>
                         <td>
-                            <span class="badge @(d.ClientKind == ClientKind.ServerCli ? "bg-primary" : "bg-secondary bg-opacity-50")">@d.ClientKind</span>
+                            <span class="nm-badge @(d.ClientKind == ClientKind.ServerCli ? "nm-badge-info" : "nm-badge-neutral")">@d.ClientKind</span>
                         </td>
-                        <td class="small">
-                            @if (!string.IsNullOrEmpty(d.LanIp)) { <div><code>@d.LanIp</code></div> }
-                            @if (!string.IsNullOrEmpty(d.NetBirdIp)) { <div><code class="text-info">@d.NetBirdIp</code></div> }
+                        <td>
+                            @if (!string.IsNullOrEmpty(d.LanIp))
+                            {
+                                <div><span class="nm-code-plain" translate="no">@d.LanIp</span></div>
+                            }
+                            @if (!string.IsNullOrEmpty(d.NetBirdIp))
+                            {
+                                <div><span class="nm-code-ip" translate="no">@d.NetBirdIp</span></div>
+                            }
+                            @if (string.IsNullOrEmpty(d.LanIp) && string.IsNullOrEmpty(d.NetBirdIp))
+                            {
+                                <span class="nm-text-muted">—</span>
+                            }
                         </td>
-                        <td class="small">@(d.OwnerUser?.Username ?? "Unassigned")</td>
-                        <td class="small">
-                            <span class="badge @(d.OverrideMode == DeviceOverrideMode.Blocked ? "badge-deny" : d.OverrideMode == DeviceOverrideMode.Unrestricted ? "badge-allow" : "bg-dark border border-secondary")">@d.OverrideMode</span>
-                            @if (bypass) { <div class="text-warning" style="font-size:0.7rem;">Bypass until @d.MaintenanceBypassUntilUtc!.Value.ToString("HH:mm")</div> }
+                        <td class="nm-text-secondary">@(d.OwnerUser?.Username ?? "Unassigned")</td>
+                        <td>
+                            <span class="nm-badge @(d.OverrideMode == DeviceOverrideMode.Blocked ? "nm-badge-deny" : d.OverrideMode == DeviceOverrideMode.Unrestricted ? "nm-badge-allow" : "nm-badge-neutral")">@d.OverrideMode</span>
+                            @if (bypass)
+                            {
+                                <div class="nm-tabular mt-1" style="font-size:0.72rem; color: var(--nm-warn-text);">Bypass until @d.MaintenanceBypassUntilUtc!.Value.ToString("HH:mm")</div>
+                            }
                         </td>
-                        <td class="small">
+                        <td class="text-nowrap">
                             @if (d.ClientKind == ClientKind.ServerCli)
                             {
-                                <span class="badge @(cliOnline ? "badge-online" : "badge-offline")">@(cliOnline ? "WS ONLINE" : "OFFLINE")</span>
-                                <span class="badge @(d.FirewallActive ? "badge-allow" : "bg-warning text-dark") ms-1">@(d.FirewallActive ? "LOCKED" : "UNLOCKED")</span>
+                                <span class="nm-badge @(cliOnline ? "nm-badge-allow" : "nm-badge-neutral")">
+                                    <span class="nm-badge-dot" aria-hidden="true"></span>
+                                    @(cliOnline ? "WS Online" : "Offline")
+                                </span>
+                                <span class="nm-badge @(d.FirewallActive ? "nm-badge-allow" : "nm-badge-warn") ms-1">@(d.FirewallActive ? "Locked" : "Unlocked")</span>
                             }
                             else
                             {
-                                <span class="badge @(recentlySeen ? "badge-online" : "badge-offline")">@(recentlySeen ? "ACTIVE" : "IDLE")</span>
+                                <span class="nm-badge @(recentlySeen ? "nm-badge-allow" : "nm-badge-neutral")">
+                                    <span class="nm-badge-dot" aria-hidden="true"></span>
+                                    @(recentlySeen ? "Active" : "Idle")
+                                </span>
                             }
                         </td>
-                        <td class="small text-secondary">@d.LastSeenUtc.ToString("yyyy-MM-dd HH:mm")</td>
+                        <td class="nm-mono nm-tabular nm-text-secondary text-nowrap" style="font-size:0.78rem;">@d.LastSeenUtc.ToString("yyyy-MM-dd HH:mm")</td>
                         <td class="text-end">
-                            <a asp-action="Details" asp-route-id="@d.Id" class="btn btn-sm btn-outline-info py-0 px-2">Manage</a>
+                            <a asp-action="Details" asp-route-id="@d.Id" class="nm-btn nm-btn-brand-outline nm-btn-sm">Manage</a>
                         </td>
                     </tr>
                 }
                 @if (!Model.Any())
                 {
-                    <tr><td colspan="8" class="text-center text-secondary py-4">No devices found in this view yet.</td></tr>
+                    <tr>
+                        <td colspan="8" class="nm-table-empty">
+                            <div class="nm-empty">
+                                <span class="nm-empty-icon" aria-hidden="true">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                                        <rect x="2" y="3" width="20" height="8" rx="2" />
+                                        <rect x="2" y="13" width="20" height="8" rx="2" />
+                                        <line x1="6" y1="7" x2="6.01" y2="7" />
+                                        <line x1="6" y1="17" x2="6.01" y2="17" />
+                                    </svg>
+                                </span>
+                                <p class="nm-empty-title">No devices in this view</p>
+                                <p class="nm-empty-desc">Enroll a Linux server with a setup key, connect a desktop or mobile client, or sync NetBird peers.</p>
+                            </div>
+                        </td>
+                    </tr>
                 }
             </tbody>
         </table>
     </div>
-</div>
+</section>

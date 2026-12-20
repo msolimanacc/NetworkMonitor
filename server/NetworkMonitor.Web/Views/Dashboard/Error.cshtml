@@ -1,5 +1,15 @@
-<div class="nm-card p-4 text-center mt-5 mx-auto" style="max-width: 500px;">
-    <h4 class="text-danger mb-2">Unexpected Error</h4>
-    <p class="text-secondary mb-3">An error occurred while processing the request.</p>
-    <a asp-controller="Dashboard" asp-action="Index" class="btn btn-outline-info btn-sm">Return to Dashboard</a>
-</div>
+@{
+    ViewData["Title"] = "Error";
+}
+<section class="nm-status-card" aria-labelledby="error-title">
+    <span class="nm-empty-icon mx-auto mb-3" style="width:44px;height:44px;color:var(--nm-deny-text);border-color:var(--nm-deny-border);background-color:var(--nm-deny-bg);" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10" />
+            <line x1="12" y1="8" x2="12" y2="12" />
+            <line x1="12" y1="16" x2="12.01" y2="16" />
+        </svg>
+    </span>
+    <h1 id="error-title" class="h5 fw-bold mb-2">Unexpected Error</h1>
+    <p class="small nm-text-secondary mb-4">The server could not complete this request. Return to the dashboard and try again.</p>
+    <a asp-controller="Dashboard" asp-action="Index" class="nm-btn nm-btn-brand-outline">Return to Dashboard</a>
+</section>

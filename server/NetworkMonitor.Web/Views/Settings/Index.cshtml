@@ -2,72 +2,94 @@
 @{
     ViewData["Title"] = "Settings & NetBird";
     string Get(string key, string fallback = "") => Model.TryGetValue(key, out var v) ? v : fallback;
+    bool hasToken = !string.IsNullOrEmpty(Get(SettingKeys.NetBirdApiToken));
 }
 
-<h3 class="mb-1 fw-bold">Settings &amp; NetBird Sync</h3>
-<div class="small text-secondary mb-4">Configure DNS Gatekeeper behavior, upstream DoH resolvers, log retention, and optional NetBird Management API peer sync</div>
+<div class="nm-page-header">
+    <div>
+        <h1 class="nm-page-title">Settings &amp; NetBird Sync</h1>
+        <p class="nm-page-subtitle">Configure DNS Gatekeeper responses, upstream DoH resolvers, log retention, and NetBird peer discovery.</p>
+    </div>
+</div>
 
-<div class="nm-card p-4 mb-4">
+<section class="nm-panel mb-3" aria-label="Server settings">
     <form asp-action="Save" method="post">
         @Html.AntiForgeryToken()
-        <div class="row g-3 mb-3">
-            <div class="col-md-4">
-                <label class="form-label small text-secondary">Blocked Response Mode</label>
-                <select name="blockedResponseMode" class="form-select form-select-sm">
-                    <option value="ZeroIp" selected="@(Get(SettingKeys.BlockedResponseMode) == "ZeroIp")">ZeroIp (0.0.0.0 / ::)</option>
-                    <option value="NxDomain" selected="@(Get(SettingKeys.BlockedResponseMode) == "NxDomain")">NXDOMAIN</option>
-                </select>
+
+        <div class="nm-panel-body">
+            <h2 class="nm-section-label">DNS Gatekeeper</h2>
+            <div class="row g-3 mb-4">
+                <div class="col-md-4">
+                    <label class="form-label" for="setting-blocked-mode">Blocked Response Mode</label>
+                    <select id="setting-blocked-mode" name="blockedResponseMode" class="form-select form-select-sm">
+                        <option value="ZeroIp" selected="@(Get(SettingKeys.BlockedResponseMode) == "ZeroIp")">ZeroIp (0.0.0.0 / ::)</option>
+                        <option value="NxDomain" selected="@(Get(SettingKeys.BlockedResponseMode) == "NxDomain")">NXDOMAIN</option>
+                    </select>
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label" for="setting-blocked-ttl">Blocked TTL (seconds)</label>
+                    <input id="setting-blocked-ttl" type="number" name="blockedTtlSeconds" class="form-control form-control-sm nm-tabular" value="@Get(SettingKeys.BlockedTtlSeconds, "5")" min="1" max="300" />
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label" for="setting-retention">Log Retention (days)</label>
+                    <input id="setting-retention" type="number" name="logRetentionDays" class="form-control form-control-sm nm-tabular" value="@Get(SettingKeys.LogRetentionDays, "30")" min="1" max="365" />
+                </div>
             </div>
-            <div class="col-md-4">
-                <label class="form-label small text-secondary">Blocked TTL (seconds)</label>
-                <input type="number" name="blockedTtlSeconds" class="form-control form-control-sm" value="@Get(SettingKeys.BlockedTtlSeconds, "5")" min="1" max="300" />
+
+            <hr style="border-color: var(--nm-border);" class="my-4" />
+            <h2 class="nm-section-label">Upstream Resolvers &amp; Anti-Lockout</h2>
+            <div class="mb-3">
+                <label class="form-label" for="setting-doh">Upstream DoH Servers</label>
+                <input id="setting-doh" type="text" name="upstreamDoHServers" class="form-control form-control-sm nm-mono" value="@Get(SettingKeys.UpstreamDoHServers)" placeholder="https://1.1.1.1/dns-query, https://9.9.9.9/dns-query…" autocomplete="off" spellcheck="false" />
+                <div class="nm-help">Comma-separated list. Use IP-based URLs to prevent DNS bootstrap deadlocks.</div>
             </div>
-            <div class="col-md-4">
-                <label class="form-label small text-secondary">Log Retention (days)</label>
-                <input type="number" name="logRetentionDays" class="form-control form-control-sm" value="@Get(SettingKeys.LogRetentionDays, "30")" min="1" max="365" />
+
+            <div class="mb-3">
+                <label class="form-label" for="setting-udp">Upstream UDP Fallback Servers</label>
+                <input id="setting-udp" type="text" name="upstreamUdpServers" class="form-control form-control-sm nm-mono" value="@Get(SettingKeys.UpstreamUdpServers)" placeholder="1.1.1.1:53, 9.9.9.9:53…" autocomplete="off" spellcheck="false" />
+                <div class="nm-help">Comma-separated <code translate="no">host:port</code> endpoints used when DoH is unreachable.</div>
+            </div>
+
+            <div class="mb-4">
+                <label class="form-label" for="setting-protected">Anti-Lockout Protected Domains</label>
+                <input id="setting-protected" type="text" name="protectedDomains" class="form-control form-control-sm nm-mono" value="@Get(SettingKeys.ProtectedDomains)" placeholder="netbird.yourdomain.com…" autocomplete="off" spellcheck="false" />
+                <div class="nm-help">Comma-separated domains that remain resolvable even in Lockdown mode.</div>
+            </div>
+
+            <hr style="border-color: var(--nm-border);" class="my-4" />
+            <div class="d-flex align-items-center justify-content-between gap-2 mb-3">
+                <h2 class="nm-section-label mb-0">Optional NetBird Management API Integration</h2>
+                <span class="nm-badge @(hasToken ? "nm-badge-allow" : "nm-badge-neutral")">@(hasToken ? "Token configured" : "Not configured")</span>
+            </div>
+
+            <div class="row g-3">
+                <div class="col-md-6">
+                    <label class="form-label" for="setting-nb-url">NetBird Management API URL</label>
+                    <input id="setting-nb-url" type="url" name="netBirdApiUrl" class="form-control form-control-sm nm-mono" value="@Get(SettingKeys.NetBirdApiUrl)" placeholder="https://netbird.yourdomain.com…" autocomplete="off" spellcheck="false" />
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label" for="setting-nb-token">Personal Access Token</label>
+                    <input id="setting-nb-token" type="password" name="netBirdApiToken" class="form-control form-control-sm" placeholder="@(hasToken ? "•••••••• (leave blank to keep existing)" : "Paste NetBird token…")" autocomplete="new-password" />
+                    <div class="nm-help">Stored encrypted with ASP.NET Core Data Protection. Leave blank to keep the existing token.</div>
+                </div>
             </div>
         </div>
 
-        <div class="mb-3">
-            <label class="form-label small text-secondary">Upstream DoH Servers (comma-separated, IP URLs recommended to prevent bootstrap deadlocks)</label>
-            <input type="text" name="upstreamDoHServers" class="form-control form-control-sm" value="@Get(SettingKeys.UpstreamDoHServers)" />
+        <div class="nm-panel-footer justify-content-end">
+            <button type="submit" class="nm-btn nm-btn-primary px-4">Save Settings</button>
         </div>
-
-        <div class="mb-3">
-            <label class="form-label small text-secondary">Upstream UDP Fallback Servers (comma-separated host:port)</label>
-            <input type="text" name="upstreamUdpServers" class="form-control form-control-sm" value="@Get(SettingKeys.UpstreamUdpServers)" />
-        </div>
-
-        <div class="mb-3">
-            <label class="form-label small text-secondary">Anti-Lockout Protected Domains (comma-separated, e.g. your NetBird VPS hostname)</label>
-            <input type="text" name="protectedDomains" class="form-control form-control-sm" value="@Get(SettingKeys.ProtectedDomains)" placeholder="netbird.yourdomain.com" />
-        </div>
-
-        <hr class="border-secondary border-opacity-25 my-4" />
-        <h6 class="fw-semibold mb-3">Optional NetBird Management API Integration</h6>
-
-        <div class="row g-3 mb-4">
-            <div class="col-md-6">
-                <label class="form-label small text-secondary">NetBird Management API URL</label>
-                <input type="url" name="netBirdApiUrl" class="form-control form-control-sm" value="@Get(SettingKeys.NetBirdApiUrl)" placeholder="https://netbird.yourdomain.com" />
-            </div>
-            <div class="col-md-6">
-                <label class="form-label small text-secondary">Personal Access Token (leave blank to keep existing)</label>
-                <input type="password" name="netBirdApiToken" class="form-control form-control-sm" placeholder="@(string.IsNullOrEmpty(Get(SettingKeys.NetBirdApiToken)) ? "Not configured" : "•••••••• (configured)")" />
-            </div>
-        </div>
-
-        <button type="submit" class="btn btn-sm btn-info fw-semibold px-4">Save Settings</button>
     </form>
-</div>
+</section>
 
-<div class="nm-card p-3 d-flex justify-content-between align-items-center">
-    <div>
-        <div class="fw-semibold">Manual NetBird Peer Sync</div>
-        <div class="small text-secondary">Automatically runs every 60 seconds when URL and Token are configured.</div>
+<section class="nm-panel" aria-label="Manual NetBird peer sync">
+    <div class="nm-panel-body d-flex flex-wrap justify-content-between align-items-center gap-3">
+        <div>
+            <div class="fw-semibold" style="color: var(--nm-text);">Manual NetBird Peer Sync</div>
+            <div class="small nm-text-secondary">Runs automatically every 60 seconds when both the Management API URL and token are configured.</div>
+        </div>
+        <form asp-action="SyncNetBird" method="post">
+            @Html.AntiForgeryToken()
+            <button type="submit" class="nm-btn nm-btn-brand-outline">Sync Peers Now</button>
+        </form>
     </div>
-    <form asp-action="SyncNetBird" method="post">
-        @Html.AntiForgeryToken()
-        <button type="submit" class="btn btn-sm btn-outline-info">Sync Peers Now</button>
-    </form>
-</div>
+</section>
