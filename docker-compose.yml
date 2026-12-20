@@ -105,10 +105,11 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    # NetBird kernel/eBPF mode requires NET_ADMIN, SYS_ADMIN, and SYS_RESOURCE.
+    # NetBird kernel/eBPF mode requires NET_ADMIN, NET_RAW, SYS_ADMIN, and SYS_RESOURCE.
     # For tighter isolation without host TUN routing, evaluate NB_USE_NETSTACK_MODE=true.
     cap_add:
       - NET_ADMIN
+      - NET_RAW
       - SYS_ADMIN
       - SYS_RESOURCE
     devices:
