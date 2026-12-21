@@ -48,8 +48,8 @@ VIAddVersionKey "LegalCopyright" "MIT License"
 
 ; MUI2 Configuration
 !define MUI_ABORTWARNING
-!define MUI_ICON "${ASSETS_DIR}/networkmonitor.ico"
-!define MUI_UNICON "${ASSETS_DIR}/networkmonitor.ico"
+!define MUI_ICON "${ASSETS_DIR}\networkmonitor.ico"
+!define MUI_UNICON "${ASSETS_DIR}\networkmonitor.ico"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -84,13 +84,13 @@ Section "NetworkMonitor CLI" SecMain
   SetOutPath "$INSTDIR"
 
   ; Install headless CLI and daemon binaries
-  File "${BIN_DIR}/netmon-cli.exe"
-  File "${BIN_DIR}/netmon-daemon.exe"
+  File "${BIN_DIR}\netmon-cli.exe"
+  File "${BIN_DIR}\netmon-daemon.exe"
 
   ; Install service management scripts and icon
-  File "${SCRIPTS_DIR}/install-service.ps1"
-  File "${SCRIPTS_DIR}/uninstall-service.ps1"
-  File "${ASSETS_DIR}/networkmonitor.ico"
+  File "${SCRIPTS_DIR}\install-service.ps1"
+  File "${SCRIPTS_DIR}\uninstall-service.ps1"
+  File "${ASSETS_DIR}\networkmonitor.ico"
 
   ; Safely append $INSTDIR to Machine PATH (preserves REG_EXPAND_SZ and >1024-char PATH)
   InitPluginsDir

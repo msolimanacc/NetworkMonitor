@@ -49,8 +49,8 @@ VIAddVersionKey "LegalCopyright" "MIT License"
 
 ; MUI2 Configuration
 !define MUI_ABORTWARNING
-!define MUI_ICON "${ASSETS_DIR}/networkmonitor.ico"
-!define MUI_UNICON "${ASSETS_DIR}/networkmonitor.ico"
+!define MUI_ICON "${ASSETS_DIR}\networkmonitor.ico"
+!define MUI_UNICON "${ASSETS_DIR}\networkmonitor.ico"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -87,14 +87,14 @@ Section "NetworkMonitor Desktop" SecMain
   SetOutPath "$INSTDIR"
 
   ; Install desktop UI, daemon, and CLI binaries
-  File "${BIN_DIR}/netmon-ui.exe"
-  File "${BIN_DIR}/netmon-daemon.exe"
-  File "${BIN_DIR}/netmon-cli.exe"
+  File "${BIN_DIR}\netmon-ui.exe"
+  File "${BIN_DIR}\netmon-daemon.exe"
+  File "${BIN_DIR}\netmon-cli.exe"
 
   ; Install service management scripts and application icon
-  File "${SCRIPTS_DIR}/install-service.ps1"
-  File "${SCRIPTS_DIR}/uninstall-service.ps1"
-  File "${ASSETS_DIR}/networkmonitor.ico"
+  File "${SCRIPTS_DIR}\install-service.ps1"
+  File "${SCRIPTS_DIR}\uninstall-service.ps1"
+  File "${ASSETS_DIR}\networkmonitor.ico"
 
   ; Create uninstaller
   WriteUninstaller "$INSTDIR\Uninstall.exe"
