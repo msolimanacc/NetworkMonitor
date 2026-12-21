@@ -12,7 +12,12 @@ NetworkMonitor/
 │   ├── api-contract.md         # REST JSON + WebSocket protocol contract
 │   ├── phase2-rust-desktop-agent.md
 │   ├── phase3-flutter-mobile-app.md
+│   ├── desktop-client-guide.md
+│   ├── cli-server-guide.md
+│   ├── building-and-packaging.md
 │   └── deployment.md
+├── packaging/                  # Cross-platform installers, icons, Homebrew, repos
+├── .github/workflows/          # Multi-OS release CI (release-clients.yml)
 ├── server/                     # Phase 1: .NET 11 Solution
 │   ├── Dockerfile              # Multi-stage .NET 11 container image
 │   ├── NetworkMonitor.Core/    # Domain, policy engine, presets, RFC 1035 DNS codec
@@ -43,6 +48,11 @@ NetworkMonitor/
 ### Future Phase Blueprints
 - [Phase 2 — Rust Desktop Agent & Headless Server CLI](phase2-rust-desktop-agent.md)
 - [Phase 3 — Flutter Mobile & Tablet Control App](phase3-flutter-mobile-app.md)
+
+### User & Packaging Guides
+- [Desktop Client Guide (Linux / macOS / Windows)](desktop-client-guide.md)
+- [Headless CLI & Server Guide (`netmon-cli` / `netmon-daemon`)](cli-server-guide.md)
+- [Building, Packaging & Releasing Clients](building-and-packaging.md)
 
 ### Operations
 - [Deployment Guide: Proxmox VE LXC, Router DHCP & NetBird VPS](deployment.md)

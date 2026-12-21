@@ -542,6 +542,20 @@ mod tests {
     }
 
     #[test]
+    fn supports_version_and_help_flags() {
+        use clap::error::ErrorKind;
+
+        let ver_err = Cli::try_parse_from(["netmon-cli", "--version"]).unwrap_err();
+        assert_eq!(ver_err.kind(), ErrorKind::DisplayVersion);
+
+        let short_ver_err = Cli::try_parse_from(["netmon-cli", "-V"]).unwrap_err();
+        assert_eq!(short_ver_err.kind(), ErrorKind::DisplayVersion);
+
+        let help_err = Cli::try_parse_from(["netmon-cli", "--help"]).unwrap_err();
+        assert_eq!(help_err.kind(), ErrorKind::DisplayHelp);
+    }
+
+    #[test]
     fn firewall_preview_renders_all_three_platforms() {
         let ip = IpAddr::from_str("192.0.2.10").unwrap();
         let linux = render_firewall_preview(ip, 53, vec![], TargetOs::Linux);

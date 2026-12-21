@@ -36,4 +36,9 @@ For complete Proxmox VE LXC, consumer router (`192.0.2.1`), and NetBird VPS setu
 
 ## Documentation
 
-All architecture decisions, database schema, API contracts, and Phase 2/3 blueprints live in [`docs/`](docs/README.md).
+All architecture decisions, database schema, API contracts, client guides, and packaging docs live in [`docs/`](docs/README.md):
+
+- [Desktop Client Guide (Linux / macOS / Windows)](docs/desktop-client-guide.md) — Installers (`.deb`, `.rpm`, `.AppImage`, `.dmg`, `.pkg`, `.msi`, `.exe`), usage, tray badges, and troubleshooting
+- [Headless CLI & Server Guide (`netmon-cli` / `netmon-daemon`)](docs/cli-server-guide.md) — Static musl/DEB/RPM/MSI/PKG setup, flags, secret-safe enrollment, remote commands, and rollback
+- [Building, Packaging & Releasing Clients](docs/building-and-packaging.md) — Local Docker packager (`packaging/build-all.sh`), macOS universal builds, APT/RPM repos, Homebrew, and GitHub Actions CI
+- [Proxmox VE LXC, Router DHCP & NetBird Deployment](docs/deployment.md)

@@ -293,10 +293,12 @@ mod tests {
 
     #[test]
     fn feed_buttons_reflect_can_self_approve_vs_request_only() {
-        let mut st = AppState::default();
+        let mut st = AppState {
+            user: Some(sample_user("User", true)),
+            ..Default::default()
+        };
 
         // Standard self-approve user
-        st.user = Some(sample_user("User", true));
         assert_eq!(st.approval_mode(), ApprovalMode::SelfApprove);
         let allow_btns = st.feed_action_buttons();
         assert_eq!(allow_btns.len(), 3);
@@ -354,11 +356,13 @@ mod tests {
 
     #[test]
     fn logout_clears_session_state() {
-        let mut st = AppState::default();
-        st.access_token = Some("jwt".into());
-        st.refresh_token = Some("rt".into());
-        st.user = Some(sample_user("User", true));
-        st.ws_connected = true;
+        let mut st = AppState {
+            access_token: Some("jwt".into()),
+            refresh_token: Some("rt".into()),
+            user: Some(sample_user("User", true)),
+            ws_connected: true,
+            ..Default::default()
+        };
         st.push_feed_entry(FeedEntry {
             timestamp_utc: Utc::now(),
             client_ip: "192.0.2.1".into(),
@@ -381,11 +385,13 @@ mod tests {
 
     #[test]
     fn tray_badge_is_not_green_when_daemon_ipc_unreachable() {
-        let mut st = AppState::default();
-        st.access_token = Some("jwt".into());
-        st.user = Some(sample_user("User", true));
-        st.master_mode = "Strict".to_string();
-        st.daemon_status = None;
+        let st = AppState {
+            access_token: Some("jwt".into()),
+            user: Some(sample_user("User", true)),
+            master_mode: "Strict".to_string(),
+            daemon_status: None,
+            ..Default::default()
+        };
         assert_eq!(st.tray_badge(), TrayBadge::MonitorOrBypass);
     }
 }

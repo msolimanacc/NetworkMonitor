@@ -336,15 +336,15 @@ mod tests {
             let trimmed = part.trim();
             if let Some((start_s, end_s)) = trimmed.split_once('-') {
                 match (IpAddr::from_str(start_s), IpAddr::from_str(end_s), target) {
-                    (Ok(IpAddr::V4(s)), Ok(IpAddr::V4(e)), IpAddr::V4(t)) => {
-                        if u32::from(t) >= u32::from(s) && u32::from(t) <= u32::from(e) {
-                            return true;
-                        }
+                    (Ok(IpAddr::V4(s)), Ok(IpAddr::V4(e)), IpAddr::V4(t))
+                        if u32::from(t) >= u32::from(s) && u32::from(t) <= u32::from(e) =>
+                    {
+                        return true;
                     }
-                    (Ok(IpAddr::V6(s)), Ok(IpAddr::V6(e)), IpAddr::V6(t)) => {
-                        if u128::from(t) >= u128::from(s) && u128::from(t) <= u128::from(e) {
-                            return true;
-                        }
+                    (Ok(IpAddr::V6(s)), Ok(IpAddr::V6(e)), IpAddr::V6(t))
+                        if u128::from(t) >= u128::from(s) && u128::from(t) <= u128::from(e) =>
+                    {
+                        return true;
                     }
                     _ => {}
                 }

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.networkmonitor.Desktop</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>NetworkMonitor</name>
+  <summary>DNS lock, live query monitor, and firewall protection client</summary>
+  <description>
+    <p>
+      NetworkMonitor Desktop connects to your self-hosted NetworkMonitor server to
+      monitor DNS activity in real time, allow or deny domains, manage device rules
+      and service presets, and display the local netmon-daemon DNS lock status.
+    </p>
+    <p>
+      The companion background daemon enforces DNS lock firewall rules via nftables
+      and communicates with the desktop interface over a local Unix socket.
+    </p>
+  </description>
+  <launchable type="desktop-id">networkmonitor.desktop</launchable>
+  <url type="homepage">https://github.com/networkmonitor/networkmonitor</url>
+  <categories>
+    <category>Network</category>
+    <category>Security</category>
+    <category>System</category>
+  </categories>
+  <keywords>
+    <keyword>dns</keyword>
+    <keyword>firewall</keyword>
+    <keyword>security</keyword>
+    <keyword>network</keyword>
+    <keyword>nftables</keyword>
+  </keywords>
+  <provides>
+    <binary>netmon-ui</binary>
+    <binary>netmon-daemon</binary>
+    <binary>netmon-cli</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-21">
+      <description>
+        <p>Initial packaged release of NetworkMonitor Desktop and CLI agent.</p>
+      </description>
+    </release>
+  </releases>
+</component>

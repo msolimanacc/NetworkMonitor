@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*"
+           Name="NetworkMonitor Desktop"
+           Language="1033"
+           Version="$(var.Version)"
+           Manufacturer="NetworkMonitor Project"
+           UpgradeCode="7F3C9E2A-4B1D-4E8A-9C6F-2A5D8B1E4C70">
+
+    <Package InstallerVersion="200"
+             Compressed="yes"
+             InstallScope="perMachine"
+             Description="NetworkMonitor Desktop Client, Daemon, and CLI" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <Media Id="1" Cabinet="networkmonitor_desktop.cab" EmbedCab="yes" />
+
+    <Icon Id="NetworkMonitorIcon" SourceFile="$(var.AssetsDir)/networkmonitor.ico" />
+    <Property Id="ARPPRODUCTICON" Value="NetworkMonitorIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/MSDevTech/NetworkMonitor" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="NetworkMonitor" />
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ApplicationProgramsFolder" Name="NetworkMonitor" />
+      </Directory>
+      <Directory Id="DesktopFolder" Name="Desktop" />
+    </Directory>
+
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="CmpNetmonUi" Guid="E1B4D7A2-6C38-4F90-8A25-1D7E9C4B6F01" Win64="yes">
+        <File Id="FileNetmonUi" Source="$(var.BinDir)/netmon-ui.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpNetmonDaemon" Guid="C2A5E8B3-7D49-40A1-9B36-2E8F0D5C7A02" Win64="yes">
+        <File Id="FileNetmonDaemon" Source="$(var.BinDir)/netmon-daemon.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpNetmonCli" Guid="A396F9C4-8E5A-41B2-AC47-3F901E6D8B03" Win64="yes">
+        <File Id="FileNetmonCli" Source="$(var.BinDir)/netmon-cli.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpInstallServicePs1" Guid="84870AD5-9F6B-42C3-BD58-40A12F7E9C04" Win64="yes">
+        <File Id="FileInstallServicePs1" Source="$(var.ScriptsDir)/install-service.ps1" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpUninstallServicePs1" Guid="65781BE6-A07C-43D4-CE69-51B2308FAD05" Win64="yes">
+        <File Id="FileUninstallServicePs1" Source="$(var.ScriptsDir)/uninstall-service.ps1" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpAppIcon" Guid="46692CF7-B18D-44E5-DF7A-62C34190BE06" Win64="yes">
+        <File Id="FileAppIcon" Source="$(var.AssetsDir)/networkmonitor.ico" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="ApplicationProgramsFolder">
+      <Component Id="CmpStartMenuShortcut" Guid="275A3D08-C29E-45F6-E08B-73D452A1CF07" Win64="yes">
+        <Shortcut Id="StartMenuNetworkMonitor"
+                  Name="NetworkMonitor"
+                  Description="Launch NetworkMonitor Desktop"
+                  Target="[INSTALLFOLDER]netmon-ui.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="NetworkMonitorIcon" />
+        <RemoveFolder Id="RemoveApplicationProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\NetworkMonitor\Desktop"
+                       Name="StartMenuShortcut"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="DesktopFolder">
+      <Component Id="CmpDesktopShortcut" Guid="084B4E19-D3AF-4607-F19C-84E563B2D008" Win64="yes">
+        <Shortcut Id="DesktopNetworkMonitor"
+                  Name="NetworkMonitor"
+                  Description="Launch NetworkMonitor Desktop"
+                  Target="[INSTALLFOLDER]netmon-ui.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="NetworkMonitorIcon" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\NetworkMonitor\Desktop"
+                       Name="DesktopShortcut"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="ProductFeature" Title="NetworkMonitor Desktop" Level="1">
+      <ComponentRef Id="CmpNetmonUi" />
+      <ComponentRef Id="CmpNetmonDaemon" />
+      <ComponentRef Id="CmpNetmonCli" />
+      <ComponentRef Id="CmpInstallServicePs1" />
+      <ComponentRef Id="CmpUninstallServicePs1" />
+      <ComponentRef Id="CmpAppIcon" />
+      <ComponentRef Id="CmpStartMenuShortcut" />
+      <ComponentRef Id="CmpDesktopShortcut" />
+    </Feature>
+  </Product>
+</Wix>

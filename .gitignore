@@ -26,6 +26,9 @@ netbird_data/
 agent-rust/target/
 target/
 
+# Packaged release artifacts
+dist/
+
 # Flutter / Dart (Phase 3)
 mobile-flutter/.dart_tool/
 mobile-flutter/build/

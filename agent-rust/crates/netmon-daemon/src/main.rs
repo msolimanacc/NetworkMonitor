@@ -11,7 +11,7 @@ use tracing::info;
 use tracing_subscriber::EnvFilter;
 
 #[derive(Debug, Parser)]
-#[command(name = "netmon-daemon", about = "NetworkMonitor DNS Lock & Firewall Daemon")]
+#[command(name = "netmon-daemon", version, about = "NetworkMonitor DNS Lock & Firewall Daemon")]
 struct Args {
     /// Directory containing credentials.json
     #[arg(long, default_value_os_t = default_cli_config_dir())]
@@ -93,4 +93,22 @@ async fn main() -> Result<()> {
     });
 
     svc.run(args.socket).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::error::ErrorKind;
+
+    #[test]
+    fn supports_version_and_help_flags() {
+        let ver_err = Args::try_parse_from(["netmon-daemon", "--version"]).unwrap_err();
+        assert_eq!(ver_err.kind(), ErrorKind::DisplayVersion);
+
+        let short_ver_err = Args::try_parse_from(["netmon-daemon", "-V"]).unwrap_err();
+        assert_eq!(short_ver_err.kind(), ErrorKind::DisplayVersion);
+
+        let help_err = Args::try_parse_from(["netmon-daemon", "--help"]).unwrap_err();
+        assert_eq!(help_err.kind(), ErrorKind::DisplayHelp);
+    }
 }

@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*"
+           Name="NetworkMonitor CLI"
+           Language="1033"
+           Version="$(var.Version)"
+           Manufacturer="NetworkMonitor Project"
+           UpgradeCode="3A8E5C1B-9D2F-47A4-B6E0-5C9F1D3A7E24">
+
+    <Package InstallerVersion="200"
+             Compressed="yes"
+             InstallScope="perMachine"
+             Description="NetworkMonitor Headless Server CLI and DNS Lock Daemon" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <Media Id="1" Cabinet="networkmonitor_cli.cab" EmbedCab="yes" />
+
+    <Icon Id="NetworkMonitorIcon" SourceFile="$(var.AssetsDir)/networkmonitor.ico" />
+    <Property Id="ARPPRODUCTICON" Value="NetworkMonitorIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/MSDevTech/NetworkMonitor" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="NetworkMonitor CLI" />
+      </Directory>
+    </Directory>
+
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="CmpCliExe" Guid="B1D2E3F4-5A6B-4C7D-8E9F-0A1B2C3D4E11" Win64="yes">
+        <File Id="FileCliExe" Source="$(var.BinDir)/netmon-cli.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpCliDaemonExe" Guid="C2E3F4A5-6B7C-4D8E-9F0A-1B2C3D4E5F12" Win64="yes">
+        <File Id="FileCliDaemonExe" Source="$(var.BinDir)/netmon-daemon.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpCliInstallServicePs1" Guid="D3F4A5B6-7C8D-4E9F-A01B-2C3D4E5F6013" Win64="yes">
+        <File Id="FileCliInstallServicePs1" Source="$(var.ScriptsDir)/install-service.ps1" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpCliUninstallServicePs1" Guid="E4A5B6C7-8D9E-4F0A-B12C-3D4E5F607114" Win64="yes">
+        <File Id="FileCliUninstallServicePs1" Source="$(var.ScriptsDir)/uninstall-service.ps1" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpCliIcon" Guid="F5B6C7D8-9E0F-4A1B-C23D-4E5F60718215" Win64="yes">
+        <File Id="FileCliIcon" Source="$(var.AssetsDir)/networkmonitor.ico" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpCliPath" Guid="A6C7D8E9-0F1A-4B2C-D34E-5F6071829316" Win64="yes">
+        <Environment Id="PATH"
+                     Name="PATH"
+                     Value="[INSTALLFOLDER]"
+                     Permanent="no"
+                     Part="last"
+                     Action="set"
+                     System="yes" />
+        <RegistryValue Root="HKLM"
+                       Key="Software\NetworkMonitor\CLI"
+                       Name="PathAdded"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="ProductFeature" Title="NetworkMonitor CLI" Level="1">
+      <ComponentRef Id="CmpCliExe" />
+      <ComponentRef Id="CmpCliDaemonExe" />
+      <ComponentRef Id="CmpCliInstallServicePs1" />
+      <ComponentRef Id="CmpCliUninstallServicePs1" />
+      <ComponentRef Id="CmpCliIcon" />
+      <ComponentRef Id="CmpCliPath" />
+    </Feature>
+  </Product>
+</Wix>
