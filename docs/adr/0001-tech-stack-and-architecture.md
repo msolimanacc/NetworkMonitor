@@ -5,14 +5,14 @@
 
 ## Context
 
-The user wants to monitor and control all home internet traffic—including home Wi-Fi/LAN devices behind a closed consumer VDSL router (**consumer router** at `192.0.2.1`), remote phones/tablets on **4G/5G** (Android, old Android, iOS, iPadOS), desktop computers (Windows, macOS, Linux), and headless home Linux servers—using a strict **block-by-default** model. The user already operates a **Proxmox VE (PVE)** host and a self-hosted **NetBird** mesh VPN server on a VPS.
+The user wants to monitor and control all home internet traffic—including home Wi-Fi/LAN devices behind a consumer router (e.g., at `192.0.2.1`), remote phones/tablets on **4G/5G** (Android, old Android, iOS, iPadOS), desktop computers (Windows, macOS, Linux), and headless home Linux servers—using a strict **block-by-default** model. The deployment targets a **Linux server or container host** paired with a self-hosted **NetBird** mesh VPN control plane.
 
 ## Decisions
 
 ### 1. Network Topology: DNS Gatekeeper + Self-Hosted NetBird Mesh (No Router Rewiring)
-- Keep the Router DHCP as the VDSL modem/router/Wi-Fi AP and point its DHCP Primary DNS to the Proxmox LXC's static IP.
-- Run a NetBird peer container in the same Proxmox LXC `docker-compose.yml` so remote devices on 4G/5G connect over WireGuard/NetBird to the LXC without router port-forwarding or ISP CGNAT issues.
-- Run `netmon-server` with `network_mode: host` so the DNS server observes every device's real `192.0.2.x` LAN IP and `100.x.y.z` NetBird IP rather than a Docker bridge NAT address (`172.x.0.1`).
+- Keep your existing router as the modem/router/Wi-Fi AP and point its DHCP Primary DNS to the NetworkMonitor host's static IP.
+- Run a NetBird peer container in the same `docker-compose.yml` so remote devices on 4G/5G connect over WireGuard/NetBird to the server without router port-forwarding or ISP CGNAT issues.
+- Run `netmon-server` with `network_mode: host` so the DNS server observes every device's real LAN IP (e.g., `192.0.2.x`) and NetBird IP (`100.x.y.z`) rather than a Docker bridge NAT address (`172.x.0.1`).
 
 ### 2. Server Stack: `.NET 11` (`net11.0`) with ASP.NET Core MVC
 - **Chosen over Rust for the server control plane** because the Linux kernel / DNS gatekeeper handles lightweight packet parsing, and `.NET 11` MVC provides rapid development of a rich real-time Admin dashboard, strong typing, mature EF Core 11 + Npgsql tooling, and easy maintenance.

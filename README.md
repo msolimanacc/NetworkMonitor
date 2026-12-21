@@ -20,7 +20,7 @@ Self-hosted, **default-deny home internet firewall and traffic monitoring platfo
 - **Admin-Only Dark-Mode MVC Portal** with live WebSocket feed, one-click Allow/Hard-Block, Chart.js top blocked domains, device/user management, approval request queue, filterable PostgreSQL logs, and optional **NetBird Management API** peer sync.
 - **NetBird-Style CLI Server Management:** Generate one-off or reusable Setup Keys (`nm_sk_*`), enroll headless home servers via `POST /api/v1/cli/enroll` (receiving revocable `nm_dt_*` machine tokens), monitor online/firewall health, and push instant remote commands (`sync_policy`, `set_enforcement`, `revoke`) over WebSocket.
 - **Upstream DoH Resolution** (`https://1.1.1.1/dns-query`, `https://9.9.9.9/dns-query` by IP) with validated UDP fallback and bounded TTL response cache.
-- **Docker Compose Deployment** designed for Proxmox VE LXC (`postgres:17.5-alpine`, `netmon-server`, `caddy:2.9-alpine`, `netbirdio/netbird:0.85.2`) using `network_mode: host` so every real `192.0.2.x` LAN IP and `100.x.y.z` NetBird IP is preserved.
+- **Docker Compose Deployment** designed for any Linux server or container host (`postgres:17.5-alpine`, `netmon-server`, `caddy:2.9-alpine`, `netbirdio/netbird:0.85.2`) using `network_mode: host` so every real LAN IP (e.g., `192.0.2.x`) and NetBird IP (`100.x.y.z`) is preserved.
 
 ## Quick Start (Docker Compose)
 
@@ -32,7 +32,7 @@ docker compose up -d --build
 
 Then open `https://<LXC-IP>` (trusting Caddy's exported local root CA from `/data/caddy/pki/authorities/local/root.crt`) and log in with your configured Admin credentials.
 
-For complete Proxmox VE LXC, consumer router (`192.0.2.1`), and NetBird VPS setup instructions, see [docs/deployment.md](docs/deployment.md).
+For complete Docker Compose, router DHCP, NetBird, and reverse proxy setup instructions, see [docs/deployment.md](docs/deployment.md).
 
 ## Documentation
 
@@ -41,4 +41,4 @@ All architecture decisions, database schema, API contracts, client guides, and p
 - [Desktop Client Guide (Linux / macOS / Windows)](docs/desktop-client-guide.md) — Installers (`.deb`, `.rpm`, `.AppImage`, `.dmg`, `.pkg`, `.msi`, `.exe`), usage, tray badges, and troubleshooting
 - [Headless CLI & Server Guide (`netmon-cli` / `netmon-daemon`)](docs/cli-server-guide.md) — Static musl/DEB/RPM/MSI/PKG setup, flags, secret-safe enrollment, remote commands, and rollback
 - [Building, Packaging & Releasing Clients](docs/building-and-packaging.md) — Local Docker packager (`packaging/build-all.sh`), macOS universal builds, APT/RPM repos, Homebrew, and GitHub Actions CI
-- [Proxmox VE LXC, Router DHCP & NetBird Deployment](docs/deployment.md)
+- [Deployment Guide (Docker Compose, Router DHCP, NetBird & Reverse Proxy)](docs/deployment.md)

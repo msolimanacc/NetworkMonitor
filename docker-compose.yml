@@ -53,13 +53,13 @@ services:
       Admin__Username: ${ADMIN_USERNAME:-admin}
       Admin__Password: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
       Jwt__SigningKey: ${JWT_SIGNING_KEY:?Set JWT_SIGNING_KEY (32+ chars) in .env}
-      AllowedHosts: ${ALLOWED_HOSTS:-localhost;127.0.0.1;192.0.2.5;netmon.example.com}
+      AllowedHosts: ${ALLOWED_HOSTS:-localhost;127.0.0.1}
       ReverseProxy__KnownProxies: ${REVERSE_PROXY_KNOWN_PROXIES:-}
       ReverseProxy__KnownNetworks: ${REVERSE_PROXY_KNOWN_NETWORKS:-}
       ReverseProxy__ForwardLimit: ${REVERSE_PROXY_FORWARD_LIMIT:-1}
       Auth__RequireHttpsCookie: ${AUTH_REQUIRE_HTTPS_COOKIE:-true}
-      Server__PublicUrl: ${SERVER_PUBLIC_URL:-https://netmon.example.com}
-      Dns__PublicAddress: ${DNS_PUBLIC_ADDRESS:-192.0.2.5}
+      Server__PublicUrl: ${SERVER_PUBLIC_URL:-}
+      Dns__PublicAddress: ${DNS_PUBLIC_ADDRESS:-}
       Dns__Enabled: "true"
       Dns__BindAddress: ${DNS_BIND_ADDRESS:-0.0.0.0}
       Dns__Port: "53"
@@ -91,8 +91,8 @@ services:
       netmon-server:
         condition: service_healthy
     environment:
-      NETMON_SITE_ADDRESS: ${NETMON_SITE_ADDRESS:-192.0.2.5}
-      NETMON_DEFAULT_SNI: ${NETMON_DEFAULT_SNI:-192.0.2.5}
+      NETMON_SITE_ADDRESS: ${NETMON_SITE_ADDRESS:-localhost}
+      NETMON_DEFAULT_SNI: ${NETMON_DEFAULT_SNI:-localhost}
     volumes:
       - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
