@@ -200,30 +200,31 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          if (-not (Get-Command makensis.exe -ErrorAction SilentlyContinue)) {
-            $nsisDir = "C:\Program Files (x86)\NSIS"
-            if (-not (Test-Path "$nsisDir\makensis.exe")) {
-              choco install -y --no-progress nsis
-            }
+          $nsisCmd = Get-Command makensis.exe -ErrorAction SilentlyContinue
+          $nsisDir = if ($nsisCmd) { Split-Path $nsisCmd.Source -Parent } else { "C:\Program Files (x86)\NSIS" }
+          if (-not (Test-Path "$nsisDir\makensis.exe")) {
+            choco install -y --no-progress nsis
           }
-          $nsisDir = Split-Path (Get-Command makensis.exe -ErrorAction SilentlyContinue).Source -Parent
-          if (-not $nsisDir) { $nsisDir = "C:\Program Files (x86)\NSIS" }
+          if (-not (Test-Path "$nsisDir\makensis.exe")) {
+            $nsisCmd = Get-Command makensis.exe -ErrorAction SilentlyContinue
+            if ($nsisCmd) { $nsisDir = Split-Path $nsisCmd.Source -Parent }
+          }
           if (-not (Test-Path "$nsisDir\makensis.exe")) { throw "makensis.exe not found" }
 
-          $wixCandidates = @(
-            "${env:WIX}bin",
-            "C:\Program Files (x86)\WiX Toolset v3.14\bin",
-            "C:\Program Files (x86)\WiX Toolset v3.11\bin"
-          )
-          $wixBin = $wixCandidates | Where-Object { $_ -and (Test-Path "$_\candle.exe") -and (Test-Path "$_\light.exe") } | Select-Object -First 1
-          if (-not $wixBin) {
-            choco install -y --no-progress wixtoolset --version=3.14.1
-            $wixCandidates = @(
-              "${env:WIX}bin",
+          $findWixBin = {
+            $wixMachine = [Environment]::GetEnvironmentVariable("WIX", "Machine")
+            $candidates = @(
+              $(if ($env:WIX) { "$($env:WIX)bin" }),
+              $(if ($wixMachine) { "${wixMachine}bin" }),
               "C:\Program Files (x86)\WiX Toolset v3.14\bin",
               "C:\Program Files (x86)\WiX Toolset v3.11\bin"
             )
-            $wixBin = $wixCandidates | Where-Object { $_ -and (Test-Path "$_\candle.exe") -and (Test-Path "$_\light.exe") } | Select-Object -First 1
+            $candidates | Where-Object { $_ -and (Test-Path "$_\candle.exe") -and (Test-Path "$_\light.exe") } | Select-Object -First 1
+          }
+          $wixBin = & $findWixBin
+          if (-not $wixBin) {
+            choco install -y --no-progress wixtoolset --version=3.14.1
+            $wixBin = & $findWixBin
           }
           if (-not $wixBin) { throw "WiX v3 candle.exe/light.exe not found" }
 
