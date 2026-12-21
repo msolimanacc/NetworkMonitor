@@ -11,7 +11,7 @@ Current release version: **`0.1.0`**.
 
 ## 1. Platform & Artifact Matrix
 
-All Linux and Windows artifacts are produced in `dist/` by `packaging/build-all.sh`. macOS artifacts are built natively on macOS via `packaging/macos/build-macos.sh` or on GitHub Actions (`macos-14` universal runner).
+All Linux and Windows artifacts are produced in `dist/` by `packaging/build-all.sh`. macOS artifacts are built natively on macOS via `packaging/macos/build-macos.sh` or on GitHub Actions (`macos-latest` universal runner).
 
 ### Linux (`x86_64` / `amd64`)
 

@@ -3,7 +3,9 @@ use std::net::IpAddr;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
-use anyhow::{Context, Result};
+#[cfg(target_os = "linux")]
+use anyhow::Context;
+use anyhow::Result;
 
 use super::{FirewallConfig, FirewallDriver, FirewallStatus};
 

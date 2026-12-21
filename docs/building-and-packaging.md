@@ -15,10 +15,10 @@ Current workspace version (`agent-rust/Cargo.toml`): **`0.1.0`**.
 | **Linux Package Repos** | `dist/linux/repos/apt/`, `dist/linux/repos/rpm/` | Linux Docker (`packaging/build-all.sh`) |
 | **Windows Desktop (`x64`)** | `netmon-ui.exe`, NSIS Setup `.exe`, WiX `.msi`, portable `.zip` | Linux Docker cross-compile (`x86_64-pc-windows-gnu` + `makensis` + `wixl`) **or** GitHub Actions (`windows-latest`, MSVC) |
 | **Windows CLI (`x64`)** | `netmon-cli.exe`, `netmon-daemon.exe`, NSIS Setup `.exe`, WiX `.msi`, portable `.zip` | Linux Docker cross-compile **or** GitHub Actions (`windows-latest`, MSVC) |
-| **macOS Desktop & CLI (`arm64` / `x86_64` / `universal`)** | `.dmg`, Desktop `.pkg`, CLI `.pkg`, Desktop `.tar.gz`, CLI `.tar.gz` | Native macOS (`packaging/macos/build-macos.sh`) **or** GitHub Actions (`macos-14` universal runner) |
+| **macOS Desktop & CLI (`arm64` / `x86_64` / `universal`)** | `.dmg`, Desktop `.pkg`, CLI `.pkg`, Desktop `.tar.gz`, CLI `.tar.gz` | Native macOS (`packaging/macos/build-macos.sh`) **or** GitHub Actions (`macos-latest` universal runner) |
 
 > [!NOTE]
-> Apple SDKs, `hdiutil`, `pkgbuild`, `productbuild`, and `lipo` require macOS. You do **not** need a local Mac to publish macOS universal binaries—use `.github/workflows/release-clients.yml` on GitHub Actions (`macos-14`).
+> Apple SDKs, `hdiutil`, `pkgbuild`, `productbuild`, and `lipo` require macOS. You do **not** need a local Mac to publish macOS universal binaries—use `.github/workflows/release-clients.yml` on GitHub Actions (`macos-latest`).
 
 ---
 
@@ -213,7 +213,7 @@ The workflow at `.github/workflows/release-clients.yml` automates testing, build
 | `test` | `ubuntu-latest` | `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings` |
 | `build-linux` | `ubuntu-latest` | Builds `.deb`, `.rpm`, `.AppImage`, `.tar.gz` (desktop + static musl CLI), APT/RPM repos, and runs multi-distro smoke tests (`debian:12`, `ubuntu:24.04`, `fedora:41`, `alpine:latest`) |
 | `build-windows` | `windows-latest` | Builds native MSVC x64 binaries, NSIS `.exe` installers, WiX `.msi` installers, and portable `.zip` bundles |
-| `build-macos` | `macos-14` | Builds `aarch64-apple-darwin` + `x86_64-apple-darwin`, merges universal binaries via `lipo`, and packages `.dmg`, `.pkg`, and `.tar.gz` |
+| `build-macos` | `macos-latest` | Builds `aarch64-apple-darwin` + `x86_64-apple-darwin`, merges universal binaries via `lipo`, and packages `.dmg`, `.pkg`, and `.tar.gz` |
 | `release` | `ubuntu-latest` | Aggregates artifacts, generates `SHA256SUMS.txt`, and publishes a GitHub Release (`softprops/action-gh-release@v2`) |
 
 ### Triggering a Release

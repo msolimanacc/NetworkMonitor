@@ -15,8 +15,8 @@
     <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
     <Media Id="1" Cabinet="networkmonitor_desktop.cab" EmbedCab="yes" />
 
-    <Icon Id="NetworkMonitorIcon" SourceFile="$(var.AssetsDir)/networkmonitor.ico" />
-    <Property Id="ARPPRODUCTICON" Value="NetworkMonitorIcon" />
+    <Icon Id="NetworkMonitor.ico" SourceFile="$(var.AssetsDir)/networkmonitor.ico" />
+    <Property Id="ARPPRODUCTICON" Value="NetworkMonitor.ico" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/MSDevTech/NetworkMonitor" />
 
     <Directory Id="TARGETDIR" Name="SourceDir">
@@ -57,7 +57,7 @@
                   Description="Launch NetworkMonitor Desktop"
                   Target="[INSTALLFOLDER]netmon-ui.exe"
                   WorkingDirectory="INSTALLFOLDER"
-                  Icon="NetworkMonitorIcon" />
+                  Icon="NetworkMonitor.ico" />
         <RemoveFolder Id="RemoveApplicationProgramsFolder" On="uninstall" />
         <RegistryValue Root="HKCU"
                        Key="Software\NetworkMonitor\Desktop"
@@ -75,7 +75,7 @@
                   Description="Launch NetworkMonitor Desktop"
                   Target="[INSTALLFOLDER]netmon-ui.exe"
                   WorkingDirectory="INSTALLFOLDER"
-                  Icon="NetworkMonitorIcon" />
+                  Icon="NetworkMonitor.ico" />
         <RegistryValue Root="HKCU"
                        Key="Software\NetworkMonitor\Desktop"
                        Name="DesktopShortcut"

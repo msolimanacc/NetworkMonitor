@@ -85,6 +85,9 @@ jobs:
       - name: Build packager Docker image
         run: docker build -t netmon-packager -f packaging/Dockerfile.packager packaging
 
+      - name: Generate icons
+        run: python3 packaging/scripts/generate-icons.py
+
       - name: Build Linux binaries & packages inside netmon-packager
         env:
           VERSION: ${{ steps.meta.outputs.version }}
@@ -98,7 +101,6 @@ jobs:
             -e HOST_UID="$(id -u)" \
             -e HOST_GID="$(id -g)" \
             netmon-packager bash -euo pipefail -c '
-              python3 packaging/scripts/generate-icons.py
               (cd agent-rust && cargo build --workspace --release)
               (cd agent-rust && cargo build --release --target x86_64-unknown-linux-musl -p netmon-cli -p netmon-daemon)
               packaging/linux/build-deb.sh "${VERSION}" /tmp/cargo-target/release dist/linux
@@ -197,11 +199,37 @@ jobs:
       - name: Install NSIS and WiX Toolset v3
         shell: pwsh
         run: |
-          choco install -y --no-progress nsis wixtoolset
-          $wixBin = "${env:WIX}bin"
-          if (-not (Test-Path $wixBin)) { $wixBin = "C:\Program Files (x86)\WiX Toolset v3.11\bin" }
-          if (-not (Test-Path $wixBin)) { $wixBin = "C:\Program Files (x86)\WiX Toolset v3.14\bin" }
-          "C:\Program Files (x86)\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          $ErrorActionPreference = "Stop"
+          if (-not (Get-Command makensis.exe -ErrorAction SilentlyContinue)) {
+            $nsisDir = "C:\Program Files (x86)\NSIS"
+            if (-not (Test-Path "$nsisDir\makensis.exe")) {
+              choco install -y --no-progress nsis
+            }
+          }
+          $nsisDir = Split-Path (Get-Command makensis.exe -ErrorAction SilentlyContinue).Source -Parent
+          if (-not $nsisDir) { $nsisDir = "C:\Program Files (x86)\NSIS" }
+          if (-not (Test-Path "$nsisDir\makensis.exe")) { throw "makensis.exe not found" }
+
+          $wixCandidates = @(
+            "${env:WIX}bin",
+            "C:\Program Files (x86)\WiX Toolset v3.14\bin",
+            "C:\Program Files (x86)\WiX Toolset v3.11\bin"
+          )
+          $wixBin = $wixCandidates | Where-Object { $_ -and (Test-Path "$_\candle.exe") -and (Test-Path "$_\light.exe") } | Select-Object -First 1
+          if (-not $wixBin) {
+            choco install -y --no-progress wixtoolset --version=3.14.1
+            $wixCandidates = @(
+              "${env:WIX}bin",
+              "C:\Program Files (x86)\WiX Toolset v3.14\bin",
+              "C:\Program Files (x86)\WiX Toolset v3.11\bin"
+            )
+            $wixBin = $wixCandidates | Where-Object { $_ -and (Test-Path "$_\candle.exe") -and (Test-Path "$_\light.exe") } | Select-Object -First 1
+          }
+          if (-not $wixBin) { throw "WiX v3 candle.exe/light.exe not found" }
+
+          Write-Host "Using NSIS: $nsisDir"
+          Write-Host "Using WiX:  $wixBin"
+          $nsisDir | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           $wixBin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
       - name: Package Windows executables, NSIS installers, MSI installers, and ZIP bundles
@@ -294,7 +322,7 @@ jobs:
 
   build-macos:
     name: Build macOS (Universal arm64 + x86_64)
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 

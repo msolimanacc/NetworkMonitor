@@ -15,8 +15,8 @@
     <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
     <Media Id="1" Cabinet="networkmonitor_cli.cab" EmbedCab="yes" />
 
-    <Icon Id="NetworkMonitorIcon" SourceFile="$(var.AssetsDir)/networkmonitor.ico" />
-    <Property Id="ARPPRODUCTICON" Value="NetworkMonitorIcon" />
+    <Icon Id="NetworkMonitor.ico" SourceFile="$(var.AssetsDir)/networkmonitor.ico" />
+    <Property Id="ARPPRODUCTICON" Value="NetworkMonitor.ico" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/MSDevTech/NetworkMonitor" />
 
     <Directory Id="TARGETDIR" Name="SourceDir">
