@@ -6,8 +6,8 @@ Name:           networkmonitor-cli
 Version:        %{ver}
 Release:        1
 Summary:        NetworkMonitor headless server CLI and DNS lock daemon
-License:        MIT
-URL:            https://github.com/networkmonitor/networkmonitor
+License:        PolyForm-Noncommercial-1.0.0
+URL:            https://github.com/msolimanacc/NetworkMonitor
 BuildArch:      %{target_arch}
 AutoReqProv:    no
 

@@ -2,7 +2,7 @@
 <component type="desktop-application">
   <id>io.networkmonitor.Desktop</id>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>MIT</project_license>
+  <project_license>PolyForm-Noncommercial-1.0.0</project_license>
   <name>NetworkMonitor</name>
   <summary>DNS lock, live query monitor, and firewall protection client</summary>
   <description>
@@ -17,7 +17,7 @@
     </p>
   </description>
   <launchable type="desktop-id">networkmonitor.desktop</launchable>
-  <url type="homepage">https://github.com/networkmonitor/networkmonitor</url>
+  <url type="homepage">https://github.com/msolimanacc/NetworkMonitor</url>
   <categories>
     <category>Network</category>
     <category>Security</category>

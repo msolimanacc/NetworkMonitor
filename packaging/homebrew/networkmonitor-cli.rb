@@ -4,7 +4,7 @@ class NetworkmonitorCli < Formula
   desc "Headless CLI and DNS lock daemon for NetworkMonitor"
   homepage "https://github.com/msolimanacc/NetworkMonitor"
   version "0.1.0"
-  license "MIT"
+  license "PolyForm-Noncommercial-1.0.0"
 
   on_macos do
     url "https://github.com/msolimanacc/NetworkMonitor/releases/download/v#{version}/networkmonitor-cli-#{version}-macos-universal.tar.gz"

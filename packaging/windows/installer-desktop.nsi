@@ -45,7 +45,7 @@ VIAddVersionKey "CompanyName" "${APP_PUBLISHER}"
 VIAddVersionKey "FileDescription" "${APP_FULL_NAME} Installer"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
-VIAddVersionKey "LegalCopyright" "MIT License"
+VIAddVersionKey "LegalCopyright" "PolyForm Noncommercial 1.0.0 (Personal Use Only)"
 
 ; MUI2 Configuration
 !define MUI_ABORTWARNING
