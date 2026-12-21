@@ -11,6 +11,10 @@ caddy_config/
 netbird_data/
 agent-rust/
 mobile-flutter/
+dist/
+packaging/
+.agents/
+.github/
 *.pem
 *.key
 *.pfx

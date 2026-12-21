@@ -20,9 +20,7 @@ services:
       retries: 10
 
   netmon-server:
-    build:
-      context: .
-      dockerfile: server/Dockerfile
+    image: ${NETMON_SERVER_IMAGE:-ghcr.io/msdevtech/networkmonitor-server:latest}
     container_name: netmon-server
     restart: unless-stopped
     network_mode: host
