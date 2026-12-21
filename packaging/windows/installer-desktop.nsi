@@ -21,7 +21,7 @@
 !define APP_NAME "NetworkMonitor"
 !define APP_FULL_NAME "NetworkMonitor Desktop"
 !define APP_PUBLISHER "NetworkMonitor Project"
-!define APP_URL "https://github.com/MSDevTech/NetworkMonitor"
+!define APP_URL "https://github.com/msolimanacc/NetworkMonitor"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\NetworkMonitorDesktop"
 !define INSTALL_REG_KEY "Software\NetworkMonitor\Desktop"
 

@@ -2,18 +2,18 @@
 # Update `version` and `sha256` from dist/SHA256SUMS.txt on each GitHub Release.
 class NetworkmonitorCli < Formula
   desc "Headless CLI and DNS lock daemon for NetworkMonitor"
-  homepage "https://github.com/MSDevTech/NetworkMonitor"
+  homepage "https://github.com/msolimanacc/NetworkMonitor"
   version "0.1.0"
   license "MIT"
 
   on_macos do
-    url "https://github.com/MSDevTech/NetworkMonitor/releases/download/v#{version}/networkmonitor-cli-#{version}-macos-universal.tar.gz"
+    url "https://github.com/msolimanacc/NetworkMonitor/releases/download/v#{version}/networkmonitor-cli-#{version}-macos-universal.tar.gz"
     sha256 "REPLACE_WITH_SHA256_MACOS_UNIVERSAL_CLI_TARBALL"
   end
 
   on_linux do
     on_intel do
-      url "https://github.com/MSDevTech/NetworkMonitor/releases/download/v#{version}/networkmonitor-cli-#{version}-linux-x86_64-musl.tar.gz"
+      url "https://github.com/msolimanacc/NetworkMonitor/releases/download/v#{version}/networkmonitor-cli-#{version}-linux-x86_64-musl.tar.gz"
       sha256 "REPLACE_WITH_SHA256_LINUX_X86_64_MUSL_CLI_TARBALL"
     end
   end

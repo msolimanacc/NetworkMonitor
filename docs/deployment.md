@@ -30,14 +30,14 @@ sudo ss -tulpn | grep ':53 ' || echo "Port 53 is free"
 
 ```bash
 curl -fsSL https://get.docker.com | sh
-git clone https://github.com/MSDevTech/NetworkMonitor.git
+git clone https://github.com/msolimanacc/NetworkMonitor.git
 cd NetworkMonitor
 cp .env.example .env
 nano .env   # Set strong passwords, JWT secret (32+ chars), LAN/domain values, and NetBird setup key
 docker compose pull && docker compose up -d
 ```
 
-`docker-compose.yml` pulls the pre-built multi-arch (`linux/amd64`, `linux/arm64`) image from `ghcr.io/msdevtech/networkmonitor-server:latest` (automatically published on every push or merge to `main`). To pin a specific version, set `NETMON_SERVER_IMAGE=ghcr.io/msdevtech/networkmonitor-server:<tag>` in `.env`. If the GHCR package visibility is set to **Private**, authenticate once with `echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin`.
+`docker-compose.yml` pulls the pre-built multi-arch (`linux/amd64`, `linux/arm64`) image from `ghcr.io/msolimanacc/networkmonitor-server:latest` (automatically published on every push or merge to `master`). To pin a specific version, set `NETMON_SERVER_IMAGE=ghcr.io/msolimanacc/networkmonitor-server:<tag>` in `.env`. If the GHCR package visibility is set to **Private**, authenticate once with `echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin`.
 
 Verify health:
 

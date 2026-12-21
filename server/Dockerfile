@@ -25,7 +25,7 @@ RUN if [ -n "$TARGETARCH" ]; then \
     fi
 
 FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
-LABEL org.opencontainers.image.source="https://github.com/MSDevTech/NetworkMonitor"
+LABEL org.opencontainers.image.source="https://github.com/msolimanacc/NetworkMonitor"
 LABEL org.opencontainers.image.description="NetworkMonitor Default-Deny DNS Gatekeeper & Admin Server"
 WORKDIR /app
 

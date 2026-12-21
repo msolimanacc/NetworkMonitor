@@ -1,6 +1,6 @@
 [Unit]
 Description=NetworkMonitor Privileged Firewall & DNS Lock Daemon
-Documentation=https://github.com/msdevtech/NetworkMonitor
+Documentation=https://github.com/msolimanacc/NetworkMonitor
 After=network-online.target nftables.service
 Wants=network-online.target
 ConditionPathExists=/etc/netmon/credentials.json

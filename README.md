@@ -30,7 +30,7 @@ cp .env.example .env
 docker compose pull && docker compose up -d
 ```
 
-The `netmon-server` image is automatically built and published to GitHub Container Registry (`ghcr.io/msdevtech/networkmonitor-server:latest`) on every push or merge to `main`. Pin a specific release tag (e.g., `:0.1.0` or `:sha-<commit>`) via `NETMON_SERVER_IMAGE` in `.env`.
+The `netmon-server` image is automatically built and published to GitHub Container Registry (`ghcr.io/msolimanacc/networkmonitor-server:latest`) on every push or merge to `master`. Pin a specific release tag (e.g., `:0.1.0` or `:sha-<commit>`) via `NETMON_SERVER_IMAGE` in `.env`.
 
 Then open `https://<LXC-IP>` (trusting Caddy's exported local root CA from `/data/caddy/pki/authorities/local/root.crt`) and log in with your configured Admin credentials.
 

@@ -4,10 +4,10 @@ cask "networkmonitor" do
   version "0.1.0"
   sha256 "REPLACE_WITH_SHA256_MACOS_UNIVERSAL_DMG"
 
-  url "https://github.com/MSDevTech/NetworkMonitor/releases/download/v#{version}/NetworkMonitor-#{version}-macos-universal.dmg"
+  url "https://github.com/msolimanacc/NetworkMonitor/releases/download/v#{version}/NetworkMonitor-#{version}-macos-universal.dmg"
   name "NetworkMonitor"
   desc "Default-deny DNS firewall and traffic monitor desktop client"
-  homepage "https://github.com/MSDevTech/NetworkMonitor"
+  homepage "https://github.com/msolimanacc/NetworkMonitor"
 
   depends_on macos: ">= :monterey"
 

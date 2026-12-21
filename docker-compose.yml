@@ -20,7 +20,7 @@ services:
       retries: 10
 
   netmon-server:
-    image: ${NETMON_SERVER_IMAGE:-ghcr.io/msdevtech/networkmonitor-server:latest}
+    image: ${NETMON_SERVER_IMAGE:-ghcr.io/msolimanacc/networkmonitor-server:latest}
     container_name: netmon-server
     restart: unless-stopped
     network_mode: host
