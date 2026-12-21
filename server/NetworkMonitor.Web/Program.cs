@@ -206,21 +206,36 @@ builder.Services.AddControllersWithViews()
         options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());
     });
 
-// Restrict ForwardedHeaders strictly to loopback (Caddy) plus any explicitly configured trusted proxies
+// Restrict ForwardedHeaders strictly to loopback (Caddy) plus any explicitly configured trusted proxies/networks
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-    options.ForwardLimit = 1;
+    var forwardLimit = builder.Configuration.GetValue("ReverseProxy:ForwardLimit", 1);
+    options.ForwardLimit = Math.Max(1, forwardLimit);
     options.KnownProxies.Add(IPAddress.Loopback);
     options.KnownProxies.Add(IPAddress.IPv6Loopback);
 
     var extraProxies = builder.Configuration["ReverseProxy:KnownProxies"];
     if (!string.IsNullOrWhiteSpace(extraProxies))
     {
-        foreach (var raw in extraProxies.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        foreach (var raw in extraProxies.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             if (IPAddress.TryParse(raw, out var proxyIp))
+            {
                 options.KnownProxies.Add(proxyIp);
+                if (proxyIp.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                    options.KnownProxies.Add(proxyIp.MapToIPv6());
+            }
+        }
+    }
+
+    var extraNetworks = builder.Configuration["ReverseProxy:KnownNetworks"];
+    if (!string.IsNullOrWhiteSpace(extraNetworks))
+    {
+        foreach (var raw in extraNetworks.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (System.Net.IPNetwork.TryParse(raw, out var network))
+                options.KnownIPNetworks.Add(network);
         }
     }
 });

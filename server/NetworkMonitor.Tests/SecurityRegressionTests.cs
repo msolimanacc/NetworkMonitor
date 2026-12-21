@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -450,5 +451,100 @@ public sealed class SecurityRegressionTests : IClassFixture<NetworkMonitorWebFac
         };
         await Assert.ThrowsAnyAsync<Exception>(() =>
             wsPort.ConnectAsync(new Uri("ws://localhost/ws/events"), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ReverseProxy_TrustedProxyAndNetwork_AppliesForwardedHeaders_AndRejectsUntrusted()
+    {
+        using var factory = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("AllowedHosts", "localhost;127.0.0.1;192.0.2.5;netmon.example.com");
+            builder.UseSetting("ReverseProxy:KnownProxies", "192.0.2.2");
+            builder.UseSetting("ReverseProxy:KnownNetworks", "192.0.2.0/24");
+            builder.UseSetting("Server:PublicUrl", "https://netmon.example.com");
+        });
+
+        // Trusted exact IP (KnownProxies)
+        var exactCtx = await factory.Server.SendAsync(ctx =>
+        {
+            ctx.Connection.RemoteIpAddress = IPAddress.Parse("192.0.2.2");
+            ctx.Request.Scheme = "http";
+            ctx.Request.Host = new HostString("netmon.example.com");
+            ctx.Request.Path = "/api/v1/health";
+            ctx.Request.Headers["X-Forwarded-Proto"] = "https";
+            ctx.Request.Headers["X-Forwarded-For"] = "203.0.113.10";
+        });
+        Assert.Equal(StatusCodes.Status200OK, exactCtx.Response.StatusCode);
+        Assert.Equal("https", exactCtx.Request.Scheme);
+        Assert.Equal("203.0.113.10", exactCtx.Connection.RemoteIpAddress?.ToString());
+
+        // Trusted subnet (KnownNetworks)
+        var netCtx = await factory.Server.SendAsync(ctx =>
+        {
+            ctx.Connection.RemoteIpAddress = IPAddress.Parse("192.0.2.25");
+            ctx.Request.Scheme = "http";
+            ctx.Request.Host = new HostString("netmon.example.com");
+            ctx.Request.Path = "/api/v1/health";
+            ctx.Request.Headers["X-Forwarded-Proto"] = "https";
+            ctx.Request.Headers["X-Forwarded-For"] = "203.0.113.10";
+        });
+        Assert.Equal(StatusCodes.Status200OK, netCtx.Response.StatusCode);
+        Assert.Equal("https", netCtx.Request.Scheme);
+        Assert.Equal("203.0.113.10", netCtx.Connection.RemoteIpAddress?.ToString());
+
+        // Untrusted source IP must NOT apply forwarded headers
+        var untrustedCtx = await factory.Server.SendAsync(ctx =>
+        {
+            ctx.Connection.RemoteIpAddress = IPAddress.Parse("198.51.100.7");
+            ctx.Request.Scheme = "http";
+            ctx.Request.Host = new HostString("netmon.example.com");
+            ctx.Request.Path = "/api/v1/health";
+            ctx.Request.Headers["X-Forwarded-Proto"] = "https";
+            ctx.Request.Headers["X-Forwarded-For"] = "203.0.113.10";
+        });
+        Assert.Equal(StatusCodes.Status200OK, untrustedCtx.Response.StatusCode);
+        Assert.Equal("http", untrustedCtx.Request.Scheme);
+        Assert.Equal("198.51.100.7", untrustedCtx.Connection.RemoteIpAddress?.ToString());
+
+        // Unlisted Host header MUST be rejected by HostFilteringMiddleware
+        var badHostCtx = await factory.Server.SendAsync(ctx =>
+        {
+            ctx.Connection.RemoteIpAddress = IPAddress.Parse("192.0.2.2");
+            ctx.Request.Scheme = "http";
+            ctx.Request.Host = new HostString("evil.example.com");
+            ctx.Request.Path = "/api/v1/health";
+        });
+        Assert.Equal(StatusCodes.Status400BadRequest, badHostCtx.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PolicyCache_AutoProtectsServerPublicUrlDomain()
+    {
+        using var factory = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Server:PublicUrl", "https://netmon.example.com");
+        });
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var setting = await db.SystemSettings.FindAsync(SettingKeys.ProtectedDomains);
+        if (setting is null)
+        {
+            db.SystemSettings.Add(new SystemSetting { Key = SettingKeys.ProtectedDomains, Value = string.Empty });
+        }
+        else
+        {
+            setting.Value = string.Empty;
+        }
+        await db.SaveChangesAsync();
+
+        var cache = scope.ServiceProvider.GetRequiredService<IPolicyCache>();
+        await cache.ReloadAsync();
+        var snap = cache.GetSnapshot();
+
+        Assert.Contains("netmon.example.com", snap.ProtectedDomains, StringComparer.OrdinalIgnoreCase);
+        var decision = PolicyEvaluator.Evaluate(snap, "192.0.2.50", "netmon.example.com", DateTime.UtcNow);
+        Assert.Equal(RuleAction.Allow, decision.Action);
+        Assert.Equal("system_anti_lockout", decision.Reason);
     }
 }

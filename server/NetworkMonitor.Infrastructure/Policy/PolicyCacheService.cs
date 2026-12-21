@@ -1,4 +1,6 @@
+using System.Net;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -16,6 +18,7 @@ public interface IPolicyCache
 
 public sealed class PolicyCacheService(
     IServiceScopeFactory scopeFactory,
+    IConfiguration configuration,
     ILogger<PolicyCacheService> logger) : BackgroundService, IPolicyCache
 {
     private volatile PolicySnapshot _snapshot = PolicySnapshot.Empty;
@@ -61,7 +64,22 @@ public sealed class PolicyCacheService(
             var protectedDomains = SplitCsv(settings.GetValueOrDefault(SettingKeys.ProtectedDomains))
                 .Select(PolicyEvaluator.NormalizeDomain)
                 .Where(d => d.Length > 0)
-                .ToArray();
+                .ToList();
+
+            var publicUrl = configuration["Server:PublicUrl"];
+            if (!string.IsNullOrWhiteSpace(publicUrl)
+                && Uri.TryCreate(publicUrl.Trim(), UriKind.Absolute, out var publicUri)
+                && !string.IsNullOrWhiteSpace(publicUri.Host)
+                && !IPAddress.TryParse(publicUri.Host, out _)
+                && !string.Equals(publicUri.Host, "localhost", StringComparison.OrdinalIgnoreCase))
+            {
+                var normalizedPublicHost = PolicyEvaluator.NormalizeDomain(publicUri.Host);
+                if (normalizedPublicHost.Length > 0
+                    && !protectedDomains.Contains(normalizedPublicHost, StringComparer.OrdinalIgnoreCase))
+                {
+                    protectedDomains.Add(normalizedPublicHost);
+                }
+            }
 
             var rules = await db.DnsRules
                 .AsNoTracking()
