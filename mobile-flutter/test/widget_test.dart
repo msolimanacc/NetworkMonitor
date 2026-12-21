@@ -95,6 +95,8 @@ Future<AppController> _seededController({
               'matchType': 'Wildcard',
               'action': 'Deny',
               'scope': 'GlobalHardBlock',
+              'createdByUserId': 'admin-1',
+              'canDelete': false,
               'isEnabled': true,
             },
             {
@@ -105,6 +107,8 @@ Future<AppController> _seededController({
               'scope': 'Device',
               'deviceId': 'd-1',
               'userId': 'u-1',
+              'createdByUserId': 'u-1',
+              'canDelete': true,
               'presetKey': 'youtube',
               'isEnabled': true,
             },

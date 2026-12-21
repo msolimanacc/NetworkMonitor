@@ -5,6 +5,7 @@ using System.Text;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.Tokens;
 using NetworkMonitor.Core.Domain;
 using NetworkMonitor.Core.Policy;
@@ -55,9 +56,16 @@ public interface IJwtTokenService
     ClaimsPrincipal? ValidateAccessToken(string token);
 }
 
-public sealed class JwtTokenService(IConfiguration configuration) : IJwtTokenService
+public sealed class JwtTokenService(IConfiguration configuration, IHostEnvironment? environment = null) : IJwtTokenService
 {
-    private readonly string _signingKey = ResolveSigningKey(configuration);
+    public const string DevFallbackSigningKey = "CHANGE_ME_DEVELOPMENT_ONLY_KEY_MINIMUM_32_CHARS_LONG_2026!";
+    private static readonly string[] KnownPlaceholderKeys =
+    [
+        DevFallbackSigningKey,
+        "replace-with-at-least-32-random-characters-secret-key"
+    ];
+
+    private readonly string _signingKey = ResolveSigningKey(configuration, environment?.IsDevelopment() == true);
     private readonly string _issuer = configuration["Jwt:Issuer"] ?? "NetworkMonitor";
     private readonly string _audience = configuration["Jwt:Audience"] ?? "NetworkMonitorClients";
     private readonly int _accessMinutes = int.TryParse(configuration["Jwt:AccessTokenMinutes"], out var m) && m > 0 ? m : 15;
@@ -130,14 +138,21 @@ public sealed class JwtTokenService(IConfiguration configuration) : IJwtTokenSer
         }
     }
 
-    private static string ResolveSigningKey(IConfiguration configuration)
+    public static string ResolveSigningKey(IConfiguration configuration, bool isDevelopment)
     {
         var configured = configuration["Jwt:SigningKey"];
-        if (!string.IsNullOrWhiteSpace(configured) && configured.Length >= 32)
+        if (!string.IsNullOrWhiteSpace(configured)
+            && Encoding.UTF8.GetByteCount(configured) >= 32
+            && (isDevelopment || !KnownPlaceholderKeys.Contains(configured, StringComparer.Ordinal)))
+        {
             return configured;
+        }
 
-        // Deterministic fallback only if too short; production MUST set Jwt__SigningKey >= 32 chars
-        return "CHANGE_ME_DEVELOPMENT_ONLY_KEY_MINIMUM_32_CHARS_LONG_2026!";
+        if (isDevelopment)
+            return DevFallbackSigningKey;
+
+        throw new InvalidOperationException(
+            "Jwt__SigningKey must be configured with at least 32 UTF-8 bytes and must not use a placeholder value in production.");
     }
 }
 
@@ -150,6 +165,8 @@ public sealed record CliEnrollmentResult(
 
 public sealed class SetupKeyService
 {
+    private static readonly SemaphoreSlim NonRelationalEnrollLock = new(1, 1);
+
     public CreatedSetupKeyResult CreateSetupKey(
         string name,
         bool isReusable,
@@ -201,77 +218,133 @@ public sealed class SetupKeyService
 
         var now = DateTime.UtcNow;
         var keyHash = TokenCrypto.Sha256Hex(rawSetupKey.Trim());
-        var setupKey = await db.SetupKeys.FirstOrDefaultAsync(k => k.KeyHash == keyHash, ct);
-        if (setupKey is null)
-            return (null, "Invalid setup key.");
 
-        if (!setupKey.CanEnroll(now))
-            return (null, "Setup key is revoked, expired, or has reached its maximum uses.");
+        if (!IpValidation.TryNormalizeClientIp(lanIp, out var normalizedLanIp, out var lanErr))
+            return (null, lanErr);
+        if (!IpValidation.TryNormalizeClientIp(netBirdIp, out var normalizedNbIp, out var nbErr))
+            return (null, nbErr);
 
-        setupKey.UsedCount++;
-        setupKey.LastUsedAtUtc = now;
+        bool isRelational = db.Database.IsRelational();
+        if (!isRelational)
+            await NonRelationalEnrollLock.WaitAsync(ct);
 
-        var deviceName = !string.IsNullOrWhiteSpace(displayName)
-            ? displayName.Trim()
-            : (!string.IsNullOrWhiteSpace(hostname) ? hostname.Trim() : $"Server-{Guid.NewGuid().ToString()[..6]}");
-
-        var device = new Device
+        try
         {
-            Name = deviceName,
-            Hostname = string.IsNullOrWhiteSpace(hostname) ? null : hostname.Trim(),
-            LanIp = string.IsNullOrWhiteSpace(lanIp) ? null : lanIp.Trim(),
-            NetBirdIp = string.IsNullOrWhiteSpace(netBirdIp) ? null : netBirdIp.Trim(),
-            OsType = osType == OsType.Unknown ? OsType.Linux : osType,
-            OsVersion = string.IsNullOrWhiteSpace(osVersion) ? null : osVersion.Trim(),
-            ClientKind = ClientKind.ServerCli,
-            AgentVersion = string.IsNullOrWhiteSpace(agentVersion) ? null : agentVersion.Trim(),
-            FirewallActive = false,
-            DnsLocked = false,
-            SetupKeyId = setupKey.Id,
-            OverrideMode = setupKey.DefaultOverrideMode,
-            IsManagedAgent = true,
-            LastSeenUtc = now,
-            CreatedAtUtc = now
-        };
-        db.Devices.Add(device);
+            await using var tx = isRelational ? await db.Database.BeginTransactionAsync(ct) : null;
 
-        string rawDeviceToken = TokenCrypto.GenerateSecureToken("nm_dt_", 32);
-        db.DeviceTokens.Add(new DeviceToken
-        {
-            DeviceId = device.Id,
-            TokenHash = TokenCrypto.Sha256Hex(rawDeviceToken),
-            CreatedAtUtc = now
-        });
+            var setupKey = await db.SetupKeys.FirstOrDefaultAsync(k => k.KeyHash == keyHash, ct);
+            if (setupKey is null)
+                return (null, "Invalid setup key.");
 
-        var appliedPresets = new List<string>();
-        if (!string.IsNullOrWhiteSpace(setupKey.AutoAssignPresetsCsv))
-        {
-            foreach (var presetKey in setupKey.AutoAssignPresetsCsv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            if (isRelational)
             {
-                var preset = BuiltInServicePresets.Find(presetKey);
-                if (preset is null) continue;
-                appliedPresets.Add(preset.Key);
-                foreach (var domain in preset.Domains)
+                int updated = await db.SetupKeys
+                    .Where(k => k.Id == setupKey.Id
+                        && !k.IsRevoked
+                        && (!k.ExpiresAtUtc.HasValue || k.ExpiresAtUtc.Value > now)
+                        && ((k.IsReusable && (!k.MaxUses.HasValue || k.UsedCount < k.MaxUses.Value))
+                            || (!k.IsReusable && k.UsedCount < 1)))
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(k => k.UsedCount, k => k.UsedCount + 1)
+                        .SetProperty(k => k.LastUsedAtUtc, now), ct);
+
+                if (updated != 1)
+                    return (null, "Setup key is revoked, expired, or has reached its maximum uses.");
+            }
+            else
+            {
+                if (!setupKey.CanEnroll(now))
+                    return (null, "Setup key is revoked, expired, or has reached its maximum uses.");
+
+                setupKey.UsedCount++;
+                setupKey.LastUsedAtUtc = now;
+            }
+
+            if (normalizedLanIp is not null && await db.Devices.AnyAsync(d => d.LanIp == normalizedLanIp, ct))
+                return (null, $"LAN IP '{normalizedLanIp}' is already assigned to another device.");
+            if (normalizedNbIp is not null && await db.Devices.AnyAsync(d => d.NetBirdIp == normalizedNbIp, ct))
+                return (null, $"NetBird IP '{normalizedNbIp}' is already assigned to another device.");
+
+            var deviceName = !string.IsNullOrWhiteSpace(displayName)
+                ? displayName.Trim()
+                : (!string.IsNullOrWhiteSpace(hostname) ? hostname.Trim() : $"Server-{Guid.NewGuid().ToString()[..6]}");
+            if (deviceName.Length > 128) deviceName = deviceName[..128];
+
+            var cleanHostname = string.IsNullOrWhiteSpace(hostname) ? null : hostname.Trim();
+            if (cleanHostname?.Length > 255) cleanHostname = cleanHostname[..255];
+
+            var cleanOsVersion = string.IsNullOrWhiteSpace(osVersion) ? null : osVersion.Trim();
+            if (cleanOsVersion?.Length > 128) cleanOsVersion = cleanOsVersion[..128];
+
+            var cleanAgentVersion = string.IsNullOrWhiteSpace(agentVersion) ? null : agentVersion.Trim();
+            if (cleanAgentVersion?.Length > 64) cleanAgentVersion = cleanAgentVersion[..64];
+
+            var device = new Device
+            {
+                Name = deviceName,
+                Hostname = cleanHostname,
+                LanIp = normalizedLanIp,
+                NetBirdIp = normalizedNbIp,
+                OsType = osType == OsType.Unknown ? OsType.Linux : osType,
+                OsVersion = cleanOsVersion,
+                ClientKind = ClientKind.ServerCli,
+                AgentVersion = cleanAgentVersion,
+                FirewallActive = false,
+                DnsLocked = false,
+                SetupKeyId = setupKey.Id,
+                OverrideMode = setupKey.DefaultOverrideMode,
+                IsManagedAgent = true,
+                LastSeenUtc = now,
+                CreatedAtUtc = now
+            };
+            db.Devices.Add(device);
+
+            string rawDeviceToken = TokenCrypto.GenerateSecureToken("nm_dt_", 32);
+            db.DeviceTokens.Add(new DeviceToken
+            {
+                DeviceId = device.Id,
+                TokenHash = TokenCrypto.Sha256Hex(rawDeviceToken),
+                CreatedAtUtc = now
+            });
+
+            var appliedPresets = new List<string>();
+            if (!string.IsNullOrWhiteSpace(setupKey.AutoAssignPresetsCsv))
+            {
+                foreach (var presetKey in setupKey.AutoAssignPresetsCsv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 {
-                    db.DnsRules.Add(new DnsRule
+                    var preset = BuiltInServicePresets.Find(presetKey);
+                    if (preset is null) continue;
+                    appliedPresets.Add(preset.Key);
+                    foreach (var domain in preset.Domains)
                     {
-                        Pattern = PolicyEvaluator.NormalizeDomain(domain),
-                        MatchType = DomainMatchType.Wildcard,
-                        Action = RuleAction.Allow,
-                        Scope = RuleScope.Device,
-                        DeviceId = device.Id,
-                        PresetKey = preset.Key,
-                        CreatedByUserId = setupKey.CreatedByUserId,
-                        Note = $"Auto-applied preset: {preset.DisplayName}",
-                        IsEnabled = true,
-                        CreatedAtUtc = now
-                    });
+                        db.DnsRules.Add(new DnsRule
+                        {
+                            Pattern = PolicyEvaluator.NormalizeDomain(domain),
+                            MatchType = DomainMatchType.Wildcard,
+                            Action = RuleAction.Allow,
+                            Scope = RuleScope.Device,
+                            DeviceId = device.Id,
+                            PresetKey = preset.Key,
+                            CreatedByUserId = setupKey.CreatedByUserId,
+                            Note = $"Auto-applied preset: {preset.DisplayName}",
+                            IsEnabled = true,
+                            CreatedAtUtc = now
+                        });
+                    }
                 }
             }
-        }
 
-        await db.SaveChangesAsync(ct);
-        return (new CliEnrollmentResult(device, rawDeviceToken, appliedPresets), null);
+            await db.SaveChangesAsync(ct);
+            if (tx is not null)
+                await tx.CommitAsync(ct);
+
+            return (new CliEnrollmentResult(device, rawDeviceToken, appliedPresets), null);
+        }
+        finally
+        {
+            if (!isRelational)
+                NonRelationalEnrollLock.Release();
+        }
     }
 
     public async Task<DeviceToken?> ValidateDeviceTokenAsync(AppDbContext db, string rawToken, CancellationToken ct = default)
@@ -284,8 +357,12 @@ public sealed class SetupKeyService
 
         if (token is not null)
         {
-            token.LastUsedAtUtc = DateTime.UtcNow;
-            await db.SaveChangesAsync(ct);
+            var now = DateTime.UtcNow;
+            if (!token.LastUsedAtUtc.HasValue || now - token.LastUsedAtUtc.Value > TimeSpan.FromMinutes(1))
+            {
+                token.LastUsedAtUtc = now;
+                await db.SaveChangesAsync(ct);
+            }
         }
         return token;
     }

@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using NetworkMonitor.Infrastructure.Auth;
 using NetworkMonitor.Infrastructure.Data;
@@ -19,6 +20,9 @@ public sealed class AuthApiController(
     IPasswordService passwordService,
     IJwtTokenService jwtService) : ControllerBase
 {
+    private static readonly SemaphoreSlim NonRelationalRefreshLock = new(1, 1);
+
+    [EnableRateLimiting("auth")]
     [HttpPost("login")]
     public async Task<IActionResult> Login([FromBody] LoginRequest req, CancellationToken ct)
     {
@@ -46,6 +50,7 @@ public sealed class AuthApiController(
         });
     }
 
+    [EnableRateLimiting("auth")]
     [HttpPost("refresh")]
     public async Task<IActionResult> Refresh([FromBody] RefreshRequest req, CancellationToken ct)
     {
@@ -54,31 +59,61 @@ public sealed class AuthApiController(
 
         var hash = TokenCrypto.Sha256Hex(req.RefreshToken.Trim());
         var now = DateTime.UtcNow;
-        var existing = await db.RefreshTokens
-            .Include(t => t.User)
-            .FirstOrDefaultAsync(t => t.TokenHash == hash, ct);
+        bool isRelational = db.Database.IsRelational();
+        if (!isRelational)
+            await NonRelationalRefreshLock.WaitAsync(ct);
 
-        if (existing?.User is null || !existing.User.IsActive || !existing.IsActive(now))
-            return Unauthorized(new { error = "Invalid or expired refresh token." });
-
-        // Rotate refresh token
-        existing.RevokedAtUtc = now;
-        await db.SaveChangesAsync(ct);
-
-        var pair = await jwtService.IssueTokenPairAsync(existing.User, req.DeviceName ?? existing.DeviceName, db, ct);
-        return Ok(new
+        try
         {
-            accessToken = pair.AccessToken,
-            expiresInSeconds = pair.ExpiresInSeconds,
-            refreshToken = pair.RefreshToken,
-            user = new
+            await using var tx = isRelational ? await db.Database.BeginTransactionAsync(ct) : null;
+
+            var existing = await db.RefreshTokens
+                .Include(t => t.User)
+                .FirstOrDefaultAsync(t => t.TokenHash == hash, ct);
+
+            if (existing?.User is null || !existing.User.IsActive)
+                return Unauthorized(new { error = "Invalid or expired refresh token." });
+
+            if (isRelational)
             {
-                id = existing.User.Id,
-                username = existing.User.Username,
-                role = existing.User.Role.ToString(),
-                canSelfApprove = existing.User.CanSelfApprove
+                int revoked = await db.RefreshTokens
+                    .Where(t => t.Id == existing.Id && t.RevokedAtUtc == null && t.ExpiresAtUtc > now)
+                    .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAtUtc, now), ct);
+                if (revoked != 1)
+                    return Unauthorized(new { error = "Invalid or expired refresh token." });
             }
-        });
+            else
+            {
+                if (!existing.IsActive(now))
+                    return Unauthorized(new { error = "Invalid or expired refresh token." });
+
+                existing.RevokedAtUtc = now;
+                await db.SaveChangesAsync(ct);
+            }
+
+            var pair = await jwtService.IssueTokenPairAsync(existing.User, req.DeviceName ?? existing.DeviceName, db, ct);
+            if (tx is not null)
+                await tx.CommitAsync(ct);
+
+            return Ok(new
+            {
+                accessToken = pair.AccessToken,
+                expiresInSeconds = pair.ExpiresInSeconds,
+                refreshToken = pair.RefreshToken,
+                user = new
+                {
+                    id = existing.User.Id,
+                    username = existing.User.Username,
+                    role = existing.User.Role.ToString(),
+                    canSelfApprove = existing.User.CanSelfApprove
+                }
+            });
+        }
+        finally
+        {
+            if (!isRelational)
+                NonRelationalRefreshLock.Release();
+        }
     }
 
     [HttpPost("logout")]

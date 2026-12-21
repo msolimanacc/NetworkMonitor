@@ -1,0 +1,438 @@
+name: Release Clients (Desktop & CLI)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: "Publish GitHub Release with SHA256SUMS.txt"
+        required: false
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - "agent-rust/**"
+      - "packaging/**"
+      - ".github/workflows/release-clients.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-clients-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Test & Clippy (Rust Workspace)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Linux GUI & build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libx11-dev \
+            libxcb1-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libwayland-dev \
+            libgl1-mesa-dev \
+            libdbus-1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            libfontconfig1-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: agent-rust
+
+      - name: Run unit & integration tests
+        working-directory: agent-rust
+        run: cargo test --workspace
+
+      - name: Run clippy
+        working-directory: agent-rust
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+  build-linux:
+    name: Build & Smoke-Test Linux (x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Determine version
+        id: meta
+        run: |
+          VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' agent-rust/Cargo.toml | head -n1)"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Building version ${VERSION}"
+
+      - name: Build packager Docker image
+        run: docker build -t netmon-packager -f packaging/Dockerfile.packager packaging
+
+      - name: Generate icons
+        run: python3 packaging/scripts/generate-icons.py
+
+      - name: Build Linux binaries & packages inside netmon-packager
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          mkdir -p dist
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}:/work" \
+            -w /work \
+            -e CARGO_TARGET_DIR=/tmp/cargo-target \
+            -e VERSION="${VERSION}" \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            netmon-packager bash -euo pipefail -c '
+              (cd agent-rust && cargo build --workspace --release)
+              (cd agent-rust && cargo build --release --target x86_64-unknown-linux-musl -p netmon-cli -p netmon-daemon)
+              packaging/linux/build-deb.sh "${VERSION}" /tmp/cargo-target/release dist/linux
+              packaging/linux/build-rpm.sh "${VERSION}" /tmp/cargo-target/release dist/linux
+              packaging/linux/build-appimage.sh "${VERSION}" /tmp/cargo-target/release dist/linux
+              packaging/linux/build-tarball.sh "${VERSION}" /tmp/cargo-target/release /tmp/cargo-target/x86_64-unknown-linux-musl/release dist/linux
+              packaging/linux/generate-repos.sh "${VERSION}" dist/linux
+              chown -R "${HOST_UID}:${HOST_GID}" dist
+            '
+
+      - name: Smoke-test .deb on debian:12
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          docker run --rm -v "${GITHUB_WORKSPACE}/dist/linux:/pkg:ro" debian:12 bash -euo pipefail -c "
+            apt-get update -qq
+            apt-get install -y -qq /pkg/cli/networkmonitor-cli_${VERSION}_amd64.deb
+            netmon-cli --version
+            netmon-daemon --version
+            apt-get remove -y -qq networkmonitor-cli
+          "
+
+      - name: Smoke-test .deb on ubuntu:24.04
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          docker run --rm -v "${GITHUB_WORKSPACE}/dist/linux:/pkg:ro" ubuntu:24.04 bash -euo pipefail -c "
+            apt-get update -qq
+            apt-get install -y -qq /pkg/desktop/networkmonitor-desktop_${VERSION}_amd64.deb
+            netmon-ui --version
+            netmon-cli --version
+            netmon-daemon --version
+            apt-get remove -y -qq networkmonitor-desktop
+          "
+
+      - name: Smoke-test .rpm on fedora:41
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          docker run --rm -v "${GITHUB_WORKSPACE}/dist/linux:/pkg:ro" fedora:41 bash -euo pipefail -c "
+            dnf install -y -q /pkg/cli/networkmonitor-cli-${VERSION}-1.x86_64.rpm
+            netmon-cli --version
+            netmon-daemon --version
+            dnf remove -y -q networkmonitor-cli
+          "
+
+      - name: Smoke-test static musl CLI on alpine:latest
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          docker run --rm -v "${GITHUB_WORKSPACE}/dist/linux:/pkg:ro" alpine:latest sh -eu -c "
+            mkdir -p /tmp/nm
+            tar -xzf /pkg/cli/networkmonitor-cli-${VERSION}-linux-x86_64-musl.tar.gz -C /tmp/nm
+            find /tmp/nm -type f -name netmon-cli -exec {} --version \;
+            find /tmp/nm -type f -name netmon-daemon -exec {} --version \;
+          "
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-artifacts
+          path: dist/linux/
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows (MSVC x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Determine version
+        id: meta
+        shell: pwsh
+        run: |
+          $match = Select-String -Path agent-rust/Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1
+          $version = $match.Matches.Groups[1].Value
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Building version $version"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: agent-rust
+
+      - name: Generate icons
+        shell: pwsh
+        run: python packaging/scripts/generate-icons.py
+
+      - name: Build Windows MSVC x64 release binaries
+        working-directory: agent-rust
+        run: cargo build --release --target x86_64-pc-windows-msvc -p netmon-ui -p netmon-daemon -p netmon-cli
+
+      - name: Install NSIS and WiX Toolset v3
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $nsisCmd = Get-Command makensis.exe -ErrorAction SilentlyContinue
+          $nsisDir = if ($nsisCmd) { Split-Path $nsisCmd.Source -Parent } else { "C:\Program Files (x86)\NSIS" }
+          if (-not (Test-Path "$nsisDir\makensis.exe")) {
+            choco install -y --no-progress nsis
+          }
+          if (-not (Test-Path "$nsisDir\makensis.exe")) {
+            $nsisCmd = Get-Command makensis.exe -ErrorAction SilentlyContinue
+            if ($nsisCmd) { $nsisDir = Split-Path $nsisCmd.Source -Parent }
+          }
+          if (-not (Test-Path "$nsisDir\makensis.exe")) { throw "makensis.exe not found" }
+
+          $findWixBin = {
+            $wixMachine = [Environment]::GetEnvironmentVariable("WIX", "Machine")
+            $candidates = @(
+              $(if ($env:WIX) { "$($env:WIX)bin" }),
+              $(if ($wixMachine) { "${wixMachine}bin" }),
+              "C:\Program Files (x86)\WiX Toolset v3.14\bin",
+              "C:\Program Files (x86)\WiX Toolset v3.11\bin"
+            )
+            $candidates | Where-Object { $_ -and (Test-Path "$_\candle.exe") -and (Test-Path "$_\light.exe") } | Select-Object -First 1
+          }
+          $wixBin = & $findWixBin
+          if (-not $wixBin) {
+            choco install -y --no-progress wixtoolset --version=3.14.1
+            $wixBin = & $findWixBin
+          }
+          if (-not $wixBin) { throw "WiX v3 candle.exe/light.exe not found" }
+
+          Write-Host "Using NSIS: $nsisDir"
+          Write-Host "Using WiX:  $wixBin"
+          $nsisDir | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          $wixBin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Package Windows executables, NSIS installers, MSI installers, and ZIP bundles
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $binDir = (Resolve-Path "agent-rust/target/x86_64-pc-windows-msvc/release").Path
+          $assetsDir = (Resolve-Path "packaging/assets").Path
+          $scriptsDir = (Resolve-Path "packaging/windows").Path
+          $desktopOut = Join-Path $PWD "dist\windows\desktop"
+          $cliOut = Join-Path $PWD "dist\windows\cli"
+          New-Item -ItemType Directory -Force -Path $desktopOut, $cliOut | Out-Null
+
+          # 1. Standalone binaries
+          Copy-Item "$binDir\netmon-ui.exe" "$desktopOut\netmon-ui.exe" -Force
+          Copy-Item "$binDir\netmon-cli.exe" "$cliOut\netmon-cli.exe" -Force
+          Copy-Item "$binDir\netmon-daemon.exe" "$cliOut\netmon-daemon.exe" -Force
+
+          # 2. NSIS installers
+          makensis /V2 `
+            "/DVERSION=$env:VERSION" `
+            "/DBIN_DIR=$binDir" `
+            "/DASSETS_DIR=$assetsDir" `
+            "/DSCRIPTS_DIR=$scriptsDir" `
+            "/DOUT_FILE=$desktopOut\NetworkMonitor-Desktop-Setup-$env:VERSION-x64.exe" `
+            "$scriptsDir\installer-desktop.nsi"
+          if ($LASTEXITCODE -ne 0) { throw "NSIS desktop build failed" }
+
+          makensis /V2 `
+            "/DVERSION=$env:VERSION" `
+            "/DBIN_DIR=$binDir" `
+            "/DASSETS_DIR=$assetsDir" `
+            "/DSCRIPTS_DIR=$scriptsDir" `
+            "/DOUT_FILE=$cliOut\NetworkMonitor-CLI-Setup-$env:VERSION-x64.exe" `
+            "$scriptsDir\installer-cli.nsi"
+          if ($LASTEXITCODE -ne 0) { throw "NSIS CLI build failed" }
+
+          # 3. WiX Toolset v3 MSI installers
+          $wixWork = Join-Path $env:RUNNER_TEMP "netmon-wix"
+          New-Item -ItemType Directory -Force -Path $wixWork | Out-Null
+
+          candle.exe -nologo -arch x64 `
+            "-dVersion=$env:VERSION" `
+            "-dBinDir=$binDir" `
+            "-dAssetsDir=$assetsDir" `
+            "-dScriptsDir=$scriptsDir" `
+            -out "$wixWork\desktop.wixobj" `
+            "$scriptsDir\desktop.wxs"
+          if ($LASTEXITCODE -ne 0) { throw "WiX candle desktop failed" }
+
+          light.exe -nologo `
+            -out "$desktopOut\NetworkMonitor-Desktop-$env:VERSION-x64.msi" `
+            "$wixWork\desktop.wixobj"
+          if ($LASTEXITCODE -ne 0) { throw "WiX light desktop failed" }
+
+          candle.exe -nologo -arch x64 `
+            "-dVersion=$env:VERSION" `
+            "-dBinDir=$binDir" `
+            "-dAssetsDir=$assetsDir" `
+            "-dScriptsDir=$scriptsDir" `
+            -out "$wixWork\cli.wixobj" `
+            "$scriptsDir\cli.wxs"
+          if ($LASTEXITCODE -ne 0) { throw "WiX candle CLI failed" }
+
+          light.exe -nologo `
+            -out "$cliOut\NetworkMonitor-CLI-$env:VERSION-x64.msi" `
+            "$wixWork\cli.wixobj"
+          if ($LASTEXITCODE -ne 0) { throw "WiX light CLI failed" }
+
+          # 4. Portable ZIP bundles
+          $dStage = Join-Path $env:RUNNER_TEMP "NetworkMonitor-Desktop-$env:VERSION-windows-x64"
+          $cStage = Join-Path $env:RUNNER_TEMP "networkmonitor-cli-$env:VERSION-windows-x64"
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $dStage, $cStage
+          New-Item -ItemType Directory -Force -Path $dStage, $cStage | Out-Null
+
+          Copy-Item "$binDir\netmon-ui.exe","$binDir\netmon-daemon.exe","$binDir\netmon-cli.exe","$scriptsDir\install-service.ps1","$scriptsDir\uninstall-service.ps1","$assetsDir\networkmonitor.ico" $dStage
+          Compress-Archive -Path $dStage -DestinationPath "$desktopOut\NetworkMonitor-Desktop-$env:VERSION-windows-x64.zip" -Force
+
+          Copy-Item "$binDir\netmon-cli.exe","$binDir\netmon-daemon.exe","$scriptsDir\install-service.ps1","$scriptsDir\uninstall-service.ps1" $cStage
+          Compress-Archive -Path $cStage -DestinationPath "$cliOut\networkmonitor-cli-$env:VERSION-windows-x64.zip" -Force
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-artifacts
+          path: dist/windows/
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS (Universal arm64 + x86_64)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Determine version
+        id: meta
+        run: |
+          VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' agent-rust/Cargo.toml | head -n1)"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Building version ${VERSION}"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: agent-rust
+
+      - name: Generate icons
+        run: python3 packaging/scripts/generate-icons.py
+
+      - name: Build arm64 and x86_64 release binaries
+        working-directory: agent-rust
+        run: |
+          cargo build --release --target aarch64-apple-darwin -p netmon-ui -p netmon-daemon -p netmon-cli
+          cargo build --release --target x86_64-apple-darwin -p netmon-ui -p netmon-daemon -p netmon-cli
+
+      - name: Build universal .dmg, .pkg, and .tar.gz artifacts
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          packaging/macos/build-macos.sh \
+            --arch universal \
+            --version "${VERSION}" \
+            --arm64-bin-dir agent-rust/target/aarch64-apple-darwin/release \
+            --x86_64-bin-dir agent-rust/target/x86_64-apple-darwin/release \
+            --out-dir dist/macos
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-artifacts
+          path: dist/macos/
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [test, build-linux, build-windows, build-macos]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release == true)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download Linux artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: linux-artifacts
+          path: dist/linux
+
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: windows-artifacts
+          path: dist/windows
+
+      - name: Download macOS artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: macos-artifacts
+          path: dist/macos
+
+      - name: Collect release assets & generate SHA256SUMS.txt and RELEASE_MANIFEST.json
+        run: |
+          VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' agent-rust/Cargo.toml | head -n1)"
+          mkdir -p release-assets
+          find dist -type f \( \
+            -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o \
+            -name '*.tar.gz' -o -name '*.exe' -o -name '*.msi' -o \
+            -name '*.zip' -o -name '*.dmg' -o -name '*.pkg' \
+          \) -exec cp -f {} release-assets/ \;
+          (
+            cd release-assets
+            find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' ! -name 'RELEASE_MANIFEST.json' -print0 \
+              | sort -z \
+              | xargs -0 sha256sum \
+              | sed 's#  \./#  #' \
+              > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+          python3 - "${VERSION}" <<'PY'
+          import json, os, sys
+          version = sys.argv[1]
+          files = []
+          for fn in sorted(os.listdir("release-assets")):
+              if fn in ("SHA256SUMS.txt", "RELEASE_MANIFEST.json"):
+                  continue
+              full = os.path.join("release-assets", fn)
+              if os.path.isfile(full):
+                  files.append({"name": fn, "bytes": os.path.getsize(full)})
+          with open("release-assets/RELEASE_MANIFEST.json", "w", encoding="utf-8") as f:
+              json.dump({"version": version, "artifacts": files}, f, indent=2)
+              f.write("\n")
+          PY
+          ls -lh release-assets/
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-assets/*

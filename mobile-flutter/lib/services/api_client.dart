@@ -20,9 +20,10 @@ class ApiException implements Exception {
 /// Complete REST API client for NetworkMonitor `/api/v1/*` endpoints.
 ///
 /// Features:
+/// - Strict URL validation (defaults scheme-less inputs to `https://`).
 /// - Automatic single-flight JWT refresh and retry on HTTP `401`.
-/// - Explicit `CreateRuleResult` mapping for `201 Created`, `202 Accepted`,
-///   and `403 Forbidden`.
+/// - Session epoch guard preventing logout/login races.
+/// - Safe JSON decoding and explicit `CreateRuleResult` mapping.
 class ApiClient {
   ApiClient({
     required this.tokenStorage,
@@ -30,17 +31,21 @@ class ApiClient {
     String? initialBaseUrl,
     this.requestTimeout = const Duration(seconds: 12),
     this.onSessionExpired,
+    this.onTokenRefreshed,
   })  : _http = httpClient ?? http.Client(),
-        _baseUrl = normalizeBaseUrl(initialBaseUrl ?? '');
+        _baseUrl = _tryNormalizeSilently(initialBaseUrl ?? '');
 
   final TokenStorage tokenStorage;
   final http.Client _http;
   final Duration requestTimeout;
   final void Function()? onSessionExpired;
+  final void Function(String accessToken)? onTokenRefreshed;
 
   String _baseUrl;
   StoredSession? _cachedSession;
   Future<bool>? _refreshInFlight;
+  int _sessionEpoch = 0;
+  int? _expiredNotifiedEpoch;
 
   String get baseUrl => _baseUrl;
   StoredSession? get currentSession => _cachedSession;
@@ -49,27 +54,89 @@ class ApiClient {
     _baseUrl = normalizeBaseUrl(value);
   }
 
+  static String _tryNormalizeSilently(String raw) {
+    if (raw.trim().isEmpty) return '';
+    try {
+      return normalizeBaseUrl(raw);
+    } on ApiException {
+      return '';
+    }
+  }
+
+  /// Validates and normalizes a server base URL.
+  /// Defaults scheme-less URLs to `https://`, rejects non-HTTP(S) schemes,
+  /// embedded credentials, query parameters, and fragments.
   static String normalizeBaseUrl(String raw) {
     var trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+
     while (trimmed.endsWith('/')) {
       trimmed = trimmed.substring(0, trimmed.length - 1);
     }
-    if (trimmed.isNotEmpty &&
-        !trimmed.startsWith('http://') &&
-        !trimmed.startsWith('https://')) {
-      trimmed = 'http://$trimmed';
+    if (!trimmed.contains('://')) {
+      trimmed = 'https://$trimmed';
     }
-    return trimmed;
+
+    final Uri parsed;
+    try {
+      parsed = Uri.parse(trimmed);
+    } on FormatException {
+      throw const ApiException(0, 'Invalid server URL format.');
+    }
+
+    if (parsed.scheme != 'http' && parsed.scheme != 'https') {
+      throw const ApiException(0, 'Server URL must use https:// or http://.');
+    }
+    if (parsed.host.isEmpty) {
+      throw const ApiException(0, 'Server URL must include a hostname or IP.');
+    }
+    if (parsed.userInfo.isNotEmpty) {
+      throw const ApiException(0, 'Server URL must not contain credentials.');
+    }
+    if (parsed.hasQuery || parsed.hasFragment) {
+      throw const ApiException(
+        0,
+        'Server URL must not contain query parameters or fragments.',
+      );
+    }
+
+    return parsed.toString().replaceAll(RegExp(r'/+$'), '');
+  }
+
+  void _notifySessionExpiredOnce(int epoch) {
+    if (_expiredNotifiedEpoch == epoch) return;
+    _expiredNotifiedEpoch = epoch;
+    onSessionExpired?.call();
+  }
+
+  Map<String, dynamic> _decodeJsonObject(http.Response res) {
+    try {
+      final decoded = jsonDecode(res.body);
+      if (decoded is Map<String, dynamic>) return decoded;
+    } catch (_) {
+      // Fall through to ApiException.
+    }
+    throw ApiException(res.statusCode, 'Unexpected server response format.');
+  }
+
+  List<dynamic> _decodeJsonList(http.Response res) {
+    try {
+      final decoded = jsonDecode(res.body);
+      if (decoded is List<dynamic>) return decoded;
+    } catch (_) {
+      // Fall through to ApiException.
+    }
+    throw ApiException(res.statusCode, 'Unexpected server response format.');
   }
 
   Future<StoredSession?> loadSession() async {
     _cachedSession = await tokenStorage.readSession();
     if (_cachedSession != null) {
-      _baseUrl = normalizeBaseUrl(_cachedSession!.serverUrl);
+      _baseUrl = _tryNormalizeSilently(_cachedSession!.serverUrl);
     } else {
       final savedUrl = await tokenStorage.readServerUrl();
       if (savedUrl != null && savedUrl.isNotEmpty) {
-        _baseUrl = normalizeBaseUrl(savedUrl);
+        _baseUrl = _tryNormalizeSilently(savedUrl);
       }
     }
     return _cachedSession;
@@ -110,9 +177,16 @@ class ApiClient {
   // ---------------------------------------------------------------------------
 
   Future<HealthResponse> getHealth({String? serverUrlOverride}) async {
-    final target = serverUrlOverride != null
-        ? Uri.parse('${normalizeBaseUrl(serverUrlOverride)}/api/v1/health')
-        : _uri('/api/v1/health');
+    Uri target;
+    if (serverUrlOverride != null) {
+      final normalized = normalizeBaseUrl(serverUrlOverride);
+      if (normalized.isEmpty) {
+        throw const ApiException(0, 'Server URL is required.');
+      }
+      target = Uri.parse('$normalized/api/v1/health');
+    } else {
+      target = _uri('/api/v1/health');
+    }
     final res = await _http
         .get(target, headers: const {'Accept': 'application/json'})
         .timeout(requestTimeout);
@@ -122,9 +196,7 @@ class ApiClient {
         _extractError(res, 'Health check failed (${res.statusCode}).'),
       );
     }
-    return HealthResponse.fromJson(
-      jsonDecode(res.body) as Map<String, dynamic>,
-    );
+    return HealthResponse.fromJson(_decodeJsonObject(res));
   }
 
   // ---------------------------------------------------------------------------
@@ -137,10 +209,17 @@ class ApiClient {
     required String password,
     String? deviceName,
   }) async {
-    _baseUrl = normalizeBaseUrl(serverUrl);
+    final targetBase = normalizeBaseUrl(serverUrl);
+    if (targetBase.isEmpty) {
+      throw const ApiException(0, 'Server URL is required.');
+    }
+    final loginEpoch = ++_sessionEpoch;
+    _refreshInFlight = null;
+    _expiredNotifiedEpoch = null;
+
     final res = await _http
         .post(
-          _uri('/api/v1/auth/login'),
+          Uri.parse('$targetBase/api/v1/auth/login'),
           headers: _jsonHeaders(),
           body: jsonEncode({
             'username': username.trim(),
@@ -151,6 +230,10 @@ class ApiClient {
         )
         .timeout(requestTimeout);
 
+    if (loginEpoch != _sessionEpoch) {
+      throw const ApiException(0, 'Sign-in cancelled.');
+    }
+
     if (res.statusCode != 200) {
       throw ApiException(
         res.statusCode,
@@ -158,18 +241,31 @@ class ApiClient {
       );
     }
 
-    final auth = AuthResponse.fromJson(
-      jsonDecode(res.body) as Map<String, dynamic>,
-    );
+    final auth = AuthResponse.fromJson(_decodeJsonObject(res));
+    if (auth.accessToken.isEmpty || auth.refreshToken.isEmpty) {
+      throw const ApiException(500, 'Server returned empty auth tokens.');
+    }
+    if (loginEpoch != _sessionEpoch) {
+      throw const ApiException(0, 'Sign-in cancelled.');
+    }
+
     final session = StoredSession(
-      serverUrl: _baseUrl,
+      serverUrl: targetBase,
       accessToken: auth.accessToken,
       refreshToken: auth.refreshToken,
       deviceName: deviceName?.trim(),
       user: auth.user,
     );
+    _baseUrl = targetBase;
     _cachedSession = session;
     await tokenStorage.saveSession(session);
+    if (loginEpoch != _sessionEpoch) {
+      // Only wipe storage if no newer login replaced _cachedSession.
+      if (_cachedSession == null) {
+        await tokenStorage.clearSession();
+      }
+      throw const ApiException(0, 'Sign-in cancelled.');
+    }
     return auth;
   }
 
@@ -178,29 +274,34 @@ class ApiClient {
     final existing = _refreshInFlight;
     if (existing != null) return existing;
 
-    final future = _performRefresh();
+    final epoch = _sessionEpoch;
+    final future = _performRefresh(epoch);
     _refreshInFlight = future;
-    future.whenComplete(() {
-      if (identical(_refreshInFlight, future)) {
-        _refreshInFlight = null;
-      }
-    });
+    unawaited(
+      future.whenComplete(() {
+        if (identical(_refreshInFlight, future)) {
+          _refreshInFlight = null;
+        }
+      }),
+    );
     return future;
   }
 
-  Future<bool> _performRefresh() async {
+  Future<bool> _performRefresh(int epoch) async {
     final session = _cachedSession ?? await tokenStorage.readSession();
+    if (epoch != _sessionEpoch) return false;
     if (session == null || session.refreshToken.isEmpty) {
       return false;
     }
-    if (_baseUrl.isEmpty && session.serverUrl.isNotEmpty) {
-      _baseUrl = normalizeBaseUrl(session.serverUrl);
-    }
+    final targetBase = _baseUrl.isNotEmpty
+        ? _baseUrl
+        : _tryNormalizeSilently(session.serverUrl);
+    if (targetBase.isEmpty) return false;
 
     try {
       final res = await _http
           .post(
-            _uri('/api/v1/auth/refresh'),
+            Uri.parse('$targetBase/api/v1/auth/refresh'),
             headers: _jsonHeaders(),
             body: jsonEncode({
               'refreshToken': session.refreshToken,
@@ -210,25 +311,39 @@ class ApiClient {
           )
           .timeout(requestTimeout);
 
+      // Bail out if user logged out or switched accounts while refresh was in flight
+      if (epoch != _sessionEpoch) return false;
+
       if (res.statusCode != 200) {
         if (res.statusCode == 401 || res.statusCode == 403) {
           _cachedSession = null;
           await tokenStorage.clearSession();
-          onSessionExpired?.call();
+          if (epoch != _sessionEpoch) return false;
+          _notifySessionExpiredOnce(epoch);
         }
         return false;
       }
 
-      final auth = AuthResponse.fromJson(
-        jsonDecode(res.body) as Map<String, dynamic>,
-      );
+      final auth = AuthResponse.fromJson(_decodeJsonObject(res));
+      if (auth.accessToken.isEmpty || auth.refreshToken.isEmpty) {
+        return false;
+      }
+      if (epoch != _sessionEpoch) return false;
+
       final updated = session.copyWith(
         accessToken: auth.accessToken,
         refreshToken: auth.refreshToken,
-        user: auth.user,
+        user: auth.user.id.isNotEmpty ? auth.user : session.user,
       );
       _cachedSession = updated;
       await tokenStorage.saveSession(updated);
+      if (epoch != _sessionEpoch) {
+        if (_cachedSession == null) {
+          await tokenStorage.clearSession();
+        }
+        return false;
+      }
+      onTokenRefreshed?.call(auth.accessToken);
       return true;
     } catch (_) {
       return false;
@@ -236,22 +351,27 @@ class ApiClient {
   }
 
   Future<void> logout() async {
-    final session = _cachedSession ?? await tokenStorage.readSession();
+    _sessionEpoch++;
+    _refreshInFlight = null;
+    _expiredNotifiedEpoch = null;
+    final cached = _cachedSession;
+    _cachedSession = null;
+    final base = _baseUrl;
+    final session = cached ?? await tokenStorage.readSession();
+    await tokenStorage.clearSession();
+
     try {
-      if (session != null && _baseUrl.isNotEmpty) {
+      if (session != null && base.isNotEmpty) {
         await _http
             .post(
-              _uri('/api/v1/auth/logout'),
+              Uri.parse('$base/api/v1/auth/logout'),
               headers: _jsonHeaders(bearer: session.accessToken),
               body: jsonEncode({'refreshToken': session.refreshToken}),
             )
             .timeout(requestTimeout);
       }
     } catch (_) {
-      // Best-effort revocation; always clear local credentials.
-    } finally {
-      _cachedSession = null;
-      await tokenStorage.clearSession();
+      // Best-effort server revocation; local session is already cleared.
     }
   }
 
@@ -268,7 +388,7 @@ class ApiClient {
         _extractError(res, 'Failed to load profile (${res.statusCode}).'),
       );
     }
-    return UserProfile.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
+    return UserProfile.fromJson(_decodeJsonObject(res));
   }
 
   // ---------------------------------------------------------------------------
@@ -288,8 +408,7 @@ class ApiClient {
         _extractError(res, 'Failed to load devices (${res.statusCode}).'),
       );
     }
-    final list = jsonDecode(res.body) as List<dynamic>;
-    return list
+    return _decodeJsonList(res)
         .whereType<Map<String, dynamic>>()
         .map(DeviceDto.fromJson)
         .toList();
@@ -311,15 +430,14 @@ class ApiClient {
         _extractError(res, 'Device registration failed (${res.statusCode}).'),
       );
     }
-    return RegisteredDeviceResponse.fromJson(
-      jsonDecode(res.body) as Map<String, dynamic>,
-    );
+    return RegisteredDeviceResponse.fromJson(_decodeJsonObject(res));
   }
 
   Future<void> sendHeartbeat(String deviceId, HeartbeatRequest req) async {
+    final encodedId = Uri.encodeComponent(deviceId);
     final res = await _authorizedRequest(
       (token) => _http.post(
-        _uri('/api/v1/devices/$deviceId/heartbeat'),
+        _uri('/api/v1/devices/$encodedId/heartbeat'),
         headers: _jsonHeaders(bearer: token),
         body: jsonEncode(req.toJson()),
       ),
@@ -349,8 +467,7 @@ class ApiClient {
         _extractError(res, 'Failed to load rules (${res.statusCode}).'),
       );
     }
-    final list = jsonDecode(res.body) as List<dynamic>;
-    return list
+    return _decodeJsonList(res)
         .whereType<Map<String, dynamic>>()
         .map(DnsRuleDto.fromJson)
         .toList();
@@ -370,15 +487,11 @@ class ApiClient {
     );
 
     if (res.statusCode == 201) {
-      return RuleCreated(
-        DnsRuleDto.fromJson(jsonDecode(res.body) as Map<String, dynamic>),
-      );
+      return RuleCreated(DnsRuleDto.fromJson(_decodeJsonObject(res)));
     }
     if (res.statusCode == 202) {
       return ApprovalRequested(
-        ApprovalRequestDto.fromJson(
-          jsonDecode(res.body) as Map<String, dynamic>,
-        ),
+        ApprovalRequestDto.fromJson(_decodeJsonObject(res)),
       );
     }
     if (res.statusCode == 403) {
@@ -396,9 +509,10 @@ class ApiClient {
   }
 
   Future<void> deleteRule(String ruleId) async {
+    final encodedId = Uri.encodeComponent(ruleId);
     final res = await _authorizedRequest(
       (token) => _http.delete(
-        _uri('/api/v1/rules/$ruleId'),
+        _uri('/api/v1/rules/$encodedId'),
         headers: _jsonHeaders(bearer: token),
       ),
     );
@@ -423,8 +537,7 @@ class ApiClient {
         _extractError(res, 'Failed to load presets (${res.statusCode}).'),
       );
     }
-    final list = jsonDecode(res.body) as List<dynamic>;
-    return list
+    return _decodeJsonList(res)
         .whereType<Map<String, dynamic>>()
         .map(ServicePresetDto.fromJson)
         .toList();
@@ -434,9 +547,10 @@ class ApiClient {
     String key,
     TogglePresetRequest req,
   ) async {
+    final encodedKey = Uri.encodeComponent(key);
     final res = await _authorizedRequest(
       (token) => _http.post(
-        _uri('/api/v1/presets/$key/toggle'),
+        _uri('/api/v1/presets/$encodedKey/toggle'),
         headers: _jsonHeaders(bearer: token),
         body: jsonEncode(req.toJson()),
       ),
@@ -447,9 +561,7 @@ class ApiClient {
         _extractError(res, 'Failed to toggle preset (${res.statusCode}).'),
       );
     }
-    return TogglePresetResponse.fromJson(
-      jsonDecode(res.body) as Map<String, dynamic>,
-    );
+    return TogglePresetResponse.fromJson(_decodeJsonObject(res));
   }
 
   // ---------------------------------------------------------------------------
@@ -480,8 +592,7 @@ class ApiClient {
         _extractError(res, 'Failed to load traffic (${res.statusCode}).'),
       );
     }
-    final list = jsonDecode(res.body) as List<dynamic>;
-    return list
+    return _decodeJsonList(res)
         .whereType<Map<String, dynamic>>()
         .map(TrafficLogDto.fromJson)
         .toList();
@@ -494,14 +605,18 @@ class ApiClient {
   Future<http.Response> _authorizedRequest(
     Future<http.Response> Function(String accessToken) send,
   ) async {
+    final epoch = _sessionEpoch;
     final session = _cachedSession ?? await tokenStorage.readSession();
+    if (epoch != _sessionEpoch) {
+      throw const ApiException(401, 'Session changed.');
+    }
     if (session == null || session.accessToken.isEmpty) {
-      onSessionExpired?.call();
+      _notifySessionExpiredOnce(epoch);
       throw const ApiException(401, 'Not signed in.');
     }
     _cachedSession = session;
     if (_baseUrl.isEmpty && session.serverUrl.isNotEmpty) {
-      _baseUrl = normalizeBaseUrl(session.serverUrl);
+      _baseUrl = _tryNormalizeSilently(session.serverUrl);
     }
 
     final first = await send(session.accessToken).timeout(requestTimeout);
@@ -510,16 +625,21 @@ class ApiClient {
     }
 
     final refreshed = await refreshToken();
+    if (epoch != _sessionEpoch) {
+      throw const ApiException(401, 'Session changed.');
+    }
     if (!refreshed || _cachedSession == null) {
       throw const ApiException(401, 'Session expired. Please sign in again.');
     }
 
     final retried =
         await send(_cachedSession!.accessToken).timeout(requestTimeout);
-    if (retried.statusCode == 401) {
+    if (retried.statusCode == 401 && epoch == _sessionEpoch) {
       _cachedSession = null;
       await tokenStorage.clearSession();
-      onSessionExpired?.call();
+      if (epoch == _sessionEpoch) {
+        _notifySessionExpiredOnce(epoch);
+      }
     }
     return retried;
   }

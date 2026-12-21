@@ -47,11 +47,11 @@ public static class DnsPacketCodec
         ushort flags = BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(2, 2));
         ushort qdCount = BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(4, 2));
 
-        // QR bit must be 0 (query) and must have at least one question
-        if ((flags & 0x8000) != 0 || qdCount == 0)
+        // QR bit must be 0 (query) and must have strictly one question to prevent question smuggling
+        if ((flags & 0x8000) != 0 || qdCount != 1)
             return false;
 
-        if (!TryReadName(packet, HeaderSize, out string domain, out int nextOffset))
+        if (!TryReadName(packet, HeaderSize, out string domain, out int nextOffset, strictQueryName: true))
             return false;
 
         if (nextOffset + 4 > packet.Length)
@@ -68,6 +68,29 @@ public static class DnsPacketCodec
             qType,
             qClass,
             nextOffset + 4);
+        return true;
+    }
+
+    public static bool TryReadQuestion(ReadOnlySpan<byte> packet, out string domain, out ushort qType, out ushort qClass)
+    {
+        domain = string.Empty;
+        qType = 0;
+        qClass = 0;
+        if (packet.Length < HeaderSize)
+            return false;
+
+        ushort qdCount = BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(4, 2));
+        if (qdCount != 1)
+            return false;
+
+        if (!TryReadName(packet, HeaderSize, out domain, out int nextOffset, strictQueryName: true))
+            return false;
+
+        if (nextOffset + 4 > packet.Length)
+            return false;
+
+        qType = BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(nextOffset, 2));
+        qClass = BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(nextOffset + 2, 2));
         return true;
     }
 
@@ -184,7 +207,7 @@ public static class DnsPacketCodec
         BinaryPrimitives.WriteUInt16BigEndian(buffer.AsSpan(10, 2), 0);
     }
 
-    private static bool TryReadName(ReadOnlySpan<byte> packet, int startOffset, out string name, out int endOffset)
+    private static bool TryReadName(ReadOnlySpan<byte> packet, int startOffset, out string name, out int endOffset, bool strictQueryName = false)
     {
         name = string.Empty;
         endOffset = startOffset;
@@ -220,7 +243,7 @@ public static class DnsPacketCodec
                     return false;
 
                 int pointer = ((len & 0x3F) << 8) | packet[offset + 1];
-                if (pointer >= packet.Length)
+                if (pointer < HeaderSize || pointer >= packet.Length || (strictQueryName && pointer >= offset))
                     return false;
 
                 if (!jumped)
@@ -247,7 +270,17 @@ public static class DnsPacketCodec
             if (sb.Length + len > 255)
                 return false;
 
-            sb.Append(Encoding.ASCII.GetString(packet.Slice(offset, len)));
+            var labelBytes = packet.Slice(offset, len);
+            if (strictQueryName)
+            {
+                foreach (byte b in labelBytes)
+                {
+                    if (b <= 0x20 || b >= 0x7F || b == '.')
+                        return false;
+                }
+            }
+
+            sb.Append(Encoding.ASCII.GetString(labelBytes));
             offset += len;
         }
 

@@ -25,146 +25,161 @@ class _RulesScreenState extends State<RulesScreen> {
     int? durationMinutes = 60;
     final c = widget.controller;
 
-    final created = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (ctx, setDialogState) {
-            return AlertDialog(
-              backgroundColor: NocTheme.surface,
-              title: Text(
-                c.canSelfApprove ? 'Add DNS Rule' : 'Request / Add Rule',
-              ),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    TextField(
-                      key: const Key('add_rule_pattern'),
-                      controller: patternCtrl,
-                      autocorrect: false,
-                      decoration: const InputDecoration(
-                        labelText: 'Domain pattern',
-                        hintText: 'example.com',
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    DropdownButtonFormField<RuleAction>(
-                      initialValue: action,
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Action'),
-                      items: [
-                        DropdownMenuItem(
-                          value: RuleAction.allow,
-                          child: Text(
-                            c.canSelfApprove
-                                ? 'Allow'
-                                : 'Allow (Requests Admin approval)',
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        const DropdownMenuItem(
-                          value: RuleAction.deny,
-                          child: Text('Deny', overflow: TextOverflow.ellipsis),
-                        ),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) setDialogState(() => action = v);
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    DropdownButtonFormField<DomainMatchType>(
-                      initialValue: matchType,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Match Type',
-                      ),
-                      items: const [
-                        DropdownMenuItem(
-                          value: DomainMatchType.wildcard,
-                          child: Text(
-                            'Wildcard (incl. subdomains)',
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        DropdownMenuItem(
-                          value: DomainMatchType.exact,
-                          child: Text(
-                            'Exact domain only',
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) setDialogState(() => matchType = v);
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    DropdownButtonFormField<int?>(
-                      initialValue: durationMinutes,
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Duration'),
-                      items: const [
-                        DropdownMenuItem(value: 15, child: Text('15 minutes')),
-                        DropdownMenuItem(value: 60, child: Text('1 hour')),
-                        DropdownMenuItem(value: 1440, child: Text('24 hours')),
-                        DropdownMenuItem(value: null, child: Text('Forever')),
-                      ],
-                      onChanged: (v) =>
-                          setDialogState(() => durationMinutes = v),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: noteCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Note (optional)',
-                      ),
-                    ),
-                  ],
+    bool? created;
+    String? validationError;
+    try {
+      created = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) {
+          return StatefulBuilder(
+            builder: (ctx, setDialogState) {
+              return AlertDialog(
+                backgroundColor: NocTheme.surface,
+                title: Text(
+                  c.canSelfApprove ? 'Add DNS Rule' : 'Request / Add Rule',
                 ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(dialogContext).pop(false),
-                  child: const Text('Cancel'),
-                ),
-                FilledButton(
-                  key: const Key('add_rule_submit'),
-                  onPressed: () {
-                    if (patternCtrl.text.trim().isEmpty) return;
-                    Navigator.of(dialogContext).pop(true);
-                  },
-                  child: Text(
-                    !c.canSelfApprove && action == RuleAction.allow
-                        ? 'Request'
-                        : 'Save',
+                content: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextField(
+                        key: const Key('add_rule_pattern'),
+                        controller: patternCtrl,
+                        autocorrect: false,
+                        decoration: InputDecoration(
+                          labelText: 'Domain pattern',
+                          hintText: 'example.com',
+                          errorText: validationError,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<RuleAction>(
+                        initialValue: action,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'Action'),
+                        items: [
+                          DropdownMenuItem(
+                            value: RuleAction.allow,
+                            child: Text(
+                              c.canSelfApprove
+                                  ? 'Allow'
+                                  : 'Allow (Requests Admin approval)',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const DropdownMenuItem(
+                            value: RuleAction.deny,
+                            child: Text('Deny', overflow: TextOverflow.ellipsis),
+                          ),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) setDialogState(() => action = v);
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<DomainMatchType>(
+                        initialValue: matchType,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Match Type',
+                        ),
+                        items: const [
+                          DropdownMenuItem(
+                            value: DomainMatchType.wildcard,
+                            child: Text(
+                              'Wildcard (incl. subdomains)',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          DropdownMenuItem(
+                            value: DomainMatchType.exact,
+                            child: Text(
+                              'Exact domain only',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) setDialogState(() => matchType = v);
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<int?>(
+                        initialValue: durationMinutes,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'Duration'),
+                        items: const [
+                          DropdownMenuItem(value: 15, child: Text('15 minutes')),
+                          DropdownMenuItem(value: 60, child: Text('1 hour')),
+                          DropdownMenuItem(value: 1440, child: Text('24 hours')),
+                          DropdownMenuItem(value: null, child: Text('Forever')),
+                        ],
+                        onChanged: (v) =>
+                            setDialogState(() => durationMinutes = v),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: noteCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Note (optional)',
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
-            );
-          },
-        );
-      },
-    );
-
-    if (created == true && patternCtrl.text.trim().isNotEmpty) {
-      final useDevice = _targetDeviceId != null && _targetDeviceId!.isNotEmpty;
-      await c.createRule(
-        CreateRuleRequest(
-          pattern: patternCtrl.text.trim(),
-          matchType: matchType,
-          action: action,
-          scope: useDevice ? RuleScope.device : RuleScope.user,
-          deviceId: useDevice ? _targetDeviceId : null,
-          durationMinutes: durationMinutes,
-          note: noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
-        ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(false),
+                    child: const Text('Cancel'),
+                  ),
+                  FilledButton(
+                    key: const Key('add_rule_submit'),
+                    onPressed: () {
+                      if (patternCtrl.text.trim().isEmpty) {
+                        setDialogState(
+                          () => validationError = 'Enter a domain pattern',
+                        );
+                        return;
+                      }
+                      Navigator.of(dialogContext).pop(true);
+                    },
+                    child: Text(
+                      !c.canSelfApprove && action == RuleAction.allow
+                          ? 'Request'
+                          : 'Save',
+                    ),
+                  ),
+                ],
+              );
+            },
+          );
+        },
       );
-    }
 
-    patternCtrl.dispose();
-    noteCtrl.dispose();
+      if (created == true && patternCtrl.text.trim().isNotEmpty) {
+        final effectiveDeviceId =
+            c.devices.any((d) => d.id == _targetDeviceId)
+                ? _targetDeviceId
+                : null;
+        final useDevice =
+            effectiveDeviceId != null && effectiveDeviceId.isNotEmpty;
+        await c.createRule(
+          CreateRuleRequest(
+            pattern: patternCtrl.text.trim(),
+            matchType: matchType,
+            action: action,
+            scope: useDevice ? RuleScope.device : RuleScope.user,
+            deviceId: useDevice ? effectiveDeviceId : null,
+            durationMinutes: durationMinutes,
+            note: noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
+          ),
+        );
+      }
+    } finally {
+      patternCtrl.dispose();
+      noteCtrl.dispose();
+    }
   }
 
   @override
@@ -172,6 +187,8 @@ class _RulesScreenState extends State<RulesScreen> {
     final c = widget.controller;
     final presets = c.presets;
     final rules = c.rules;
+    final effectiveTargetDeviceId =
+        c.devices.any((d) => d.id == _targetDeviceId) ? _targetDeviceId : null;
 
     return Stack(
       children: [
@@ -180,9 +197,8 @@ class _RulesScreenState extends State<RulesScreen> {
           children: [
             if (c.devices.isNotEmpty) ...[
               DropdownButtonFormField<String?>(
-                initialValue: c.devices.any((d) => d.id == _targetDeviceId)
-                    ? _targetDeviceId
-                    : null,
+                key: ValueKey(effectiveTargetDeviceId),
+                initialValue: effectiveTargetDeviceId,
                 isExpanded: true,
                 decoration: const InputDecoration(
                   labelText: 'Apply presets & new rules to',
@@ -237,7 +253,7 @@ class _RulesScreenState extends State<RulesScreen> {
                 (preset) {
                   final enabled = c.isPresetEnabled(
                     preset.key,
-                    deviceId: _targetDeviceId,
+                    deviceId: effectiveTargetDeviceId,
                   );
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 8),
@@ -248,7 +264,7 @@ class _RulesScreenState extends State<RulesScreen> {
                             ? (val) => c.togglePreset(
                                   key: preset.key,
                                   enabled: val,
-                                  deviceId: _targetDeviceId,
+                                  deviceId: effectiveTargetDeviceId,
                                 )
                             : null,
                         title: Row(

@@ -1,8 +1,14 @@
 @{
     ViewData["Title"] = "Access Denied";
 }
-<div class="nm-card p-4 text-center mt-5 mx-auto" style="max-width: 480px;">
-    <h4 class="text-danger mb-2">Administrator Access Required</h4>
-    <p class="text-secondary mb-3">The web console is restricted to Administrators. Use the NetworkMonitor desktop or mobile app to manage your own devices.</p>
-    <a asp-controller="Account" asp-action="Login" class="btn btn-outline-info btn-sm">Back to Login</a>
-</div>
+<section class="nm-status-card" aria-labelledby="access-denied-title">
+    <span class="nm-empty-icon mx-auto mb-3" style="width:44px;height:44px;color:var(--nm-deny-text);border-color:var(--nm-deny-border);background-color:var(--nm-deny-bg);" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="11" width="18" height="11" rx="2" />
+            <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+        </svg>
+    </span>
+    <h1 id="access-denied-title" class="h5 fw-bold mb-2">Administrator Access Required</h1>
+    <p class="small nm-text-secondary mb-4">This web console is restricted to Administrators. Use the NetworkMonitor desktop or mobile app to manage your own devices.</p>
+    <a asp-controller="Account" asp-action="Login" class="nm-btn nm-btn-brand-outline">Back to Sign In</a>
+</section>

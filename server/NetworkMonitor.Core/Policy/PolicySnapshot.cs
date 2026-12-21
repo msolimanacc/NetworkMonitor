@@ -71,7 +71,10 @@ public static class PolicyEvaluator
     public static string NormalizeDomain(string domain)
     {
         if (string.IsNullOrWhiteSpace(domain)) return string.Empty;
-        return domain.Trim().TrimEnd('.').ToLowerInvariant();
+        var norm = domain.Trim().ToLowerInvariant();
+        while (norm.StartsWith("*."))
+            norm = norm[2..];
+        return norm.Trim('.');
     }
 
     public static bool DomainMatches(string normalizedDomain, string normalizedPattern, DomainMatchType matchType)
@@ -89,6 +92,17 @@ public static class PolicyEvaluator
         return normalizedDomain.Length > normalizedPattern.Length + 1
                && normalizedDomain.EndsWith(normalizedPattern, StringComparison.Ordinal)
                && normalizedDomain[normalizedDomain.Length - normalizedPattern.Length - 1] == '.';
+    }
+
+    public static bool IsDoHCanary(string rawDomain)
+    {
+        var domain = NormalizeDomain(rawDomain);
+        foreach (var canary in DoHCanaryDomains)
+        {
+            if (DomainMatches(domain, canary, DomainMatchType.Wildcard))
+                return true;
+        }
+        return false;
     }
 
     public static bool IsLoopbackIp(string? ip)
@@ -163,7 +177,14 @@ public static class PolicyEvaluator
                 return new PolicyDecision(RuleAction.Allow, "device_maintenance_bypass", null, deviceId, ownerUserId);
         }
 
-        // Tier 6: Per-Device & Per-User Rules (Deny strictly beats Allow within this tier)
+        // Tier 6: Built-in DoH Canary Blocking (cannot be overridden by standard user rules)
+        foreach (var canary in DoHCanaryDomains)
+        {
+            if (DomainMatches(domain, canary, DomainMatchType.Wildcard))
+                return new PolicyDecision(RuleAction.Deny, "doh_canary_blocked", null, deviceId, ownerUserId);
+        }
+
+        // Tier 7: Per-Device & Per-User Rules (Deny strictly beats Allow within this tier)
         PolicyRuleEntry? matchedAllow = null;
 
         if (deviceId.HasValue && snapshot.DeviceRules.TryGetValue(deviceId.Value, out var dRules))
@@ -196,13 +217,6 @@ public static class PolicyEvaluator
 
         if (matchedAllow is not null)
             return new PolicyDecision(RuleAction.Allow, "device_or_user_allow", matchedAllow.Id, deviceId, ownerUserId);
-
-        // Tier 7: Built-in DoH Canary Blocking
-        foreach (var canary in DoHCanaryDomains)
-        {
-            if (DomainMatches(domain, canary, DomainMatchType.Wildcard))
-                return new PolicyDecision(RuleAction.Deny, "doh_canary_blocked", null, deviceId, ownerUserId);
-        }
 
         // Tier 8: Default Deny
         return new PolicyDecision(RuleAction.Deny, "default_deny", null, deviceId, ownerUserId);

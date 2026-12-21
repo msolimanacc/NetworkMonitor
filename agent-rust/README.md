@@ -11,6 +11,12 @@ Multi-platform Cargo workspace (`agent-rust/`) providing a shared core library, 
 | `netmon-cli` | bin | Zero-GUI/X11/Wayland CLI for headless Linux home servers (Proxmox, LXC, Raspberry Pi, NAS). |
 | `netmon-ui` | bin | Native dark-mode `eframe`/`egui` desktop window with system tray abstraction, live feed (200-item cap), 1-click Allow/Request Approval, devices, rules & presets. |
 
+## Documentation & Packaging
+
+- [Desktop Client Guide](../docs/desktop-client-guide.md) — Installers, usage, Live Feed, tray states, and troubleshooting
+- [Headless CLI & Server Guide](../docs/cli-server-guide.md) — Full command/flag reference, enrollment, remote commands, security & rollback
+- [Building, Packaging & Releasing](../docs/building-and-packaging.md) — Run `bash packaging/build-all.sh` to build Linux (`.deb`, `.rpm`, `.AppImage`, `.tar.gz`, static musl, APT/RPM repos) and Windows (`.exe`, `.msi`, `.zip`) packages; see `.github/workflows/release-clients.yml` for macOS universal builds
+
 ## Docker Build & Verification
 
 Build the reusable Docker builder image once:

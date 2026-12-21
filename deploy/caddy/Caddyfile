@@ -1,10 +1,39 @@
-# Default: Zero-config HTTP over LAN and NetBird WireGuard tunnel.
-# Caddy automatically proxies standard WebSockets (/ws/events).
-:80 {
+{
+	# Default SNI allows raw-IP clients (which omit SNI per RFC 6066) to match the configured site cert.
+	default_sni {$NETMON_DEFAULT_SNI:localhost}
+}
+
+# Baseline security headers snippet applied to all sites
+(security_headers) {
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+}
+
+# Recommended: HTTPS for LAN/NetBird using Caddy's internal CA (or replace NETMON_SITE_ADDRESS with your domain for Let's Encrypt).
+# Set NETMON_SITE_ADDRESS (single IP/FQDN or comma-separated list, e.g. "192.0.2.10, 100.64.0.10") and NETMON_DEFAULT_SNI in .env.
+# Clients should trust Caddy's root CA (exported from /data/caddy/pki/authorities/local/root.crt).
+# WARNING: If you switch to plain HTTP on :80 for LAN access, credentials and tokens travel in cleartext
+# outside the NetBird WireGuard tunnel.
+{$NETMON_SITE_ADDRESS:localhost} {
+	import security_headers
+	tls internal
+	header Strict-Transport-Security "max-age=31536000"
 	reverse_proxy 127.0.0.1:8080
 }
 
-# Optional: Automatic Let's Encrypt HTTPS if you point a domain to this LXC.
+:80 {
+	import security_headers
+	redir https://{host}{uri} permanent
+}
+
+# Option B: Automatic Let's Encrypt HTTPS if you point a real domain to this LXC.
 # netmon.yourdomain.com {
+# 	import security_headers
+# 	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
 # 	reverse_proxy 127.0.0.1:8080
 # }

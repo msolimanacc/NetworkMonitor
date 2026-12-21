@@ -47,16 +47,26 @@ class _LoginScreenState extends State<LoginScreen> {
       _pingMessage = null;
       _pingOk = null;
     });
-    final ok = await widget.controller.checkHealth(serverUrlOverride: url);
-    if (!mounted) return;
-    setState(() {
-      _pinging = false;
-      _pingOk = ok;
-      final h = widget.controller.health;
-      _pingMessage = ok && h != null
-          ? 'Connected · ${h.masterMode} · DNS ${h.dnsEnabled ? "ON (${h.dnsPort})" : "OFF"}'
-          : (widget.controller.healthError ?? 'Server unreachable');
-    });
+    try {
+      final h = await widget.controller.apiClient.getHealth(
+        serverUrlOverride: url,
+      );
+      if (!mounted) return;
+      setState(() {
+        _pinging = false;
+        _pingOk = h.isHealthy;
+        _pingMessage = h.isHealthy
+            ? 'Connected · ${h.masterMode} · DNS ${h.dnsEnabled ? "ON (${h.dnsPort})" : "OFF"}'
+            : 'Server reported status: ${h.status}';
+      });
+    } on Exception catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _pinging = false;
+        _pingOk = false;
+        _pingMessage = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
   }
 
   Future<void> _submit() async {
@@ -136,7 +146,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           autocorrect: false,
                           decoration: InputDecoration(
                             labelText: 'Server URL (LAN or NetBird)',
-                            hintText: 'http://100.64.0.10:8080',
+                            hintText: 'https://netmon.example.com',
                             prefixIcon: const Icon(Icons.dns_outlined),
                             suffixIcon: IconButton(
                               tooltip: 'Check server health',
@@ -193,6 +203,8 @@ class _LoginScreenState extends State<LoginScreen> {
                           key: const Key('login_password'),
                           controller: _passwordController,
                           obscureText: _obscurePassword,
+                          autocorrect: false,
+                          enableSuggestions: false,
                           textInputAction: TextInputAction.next,
                           decoration: InputDecoration(
                             labelText: 'Password',

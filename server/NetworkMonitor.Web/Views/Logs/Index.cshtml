@@ -8,75 +8,119 @@
     var totalPages = (int)ViewData["TotalPages"]!;
     var totalCount = (int)ViewData["TotalCount"]!;
     var devices = (List<Device>)ViewData["Devices"]!;
+    bool hasFilter = !string.IsNullOrWhiteSpace(search) || action.HasValue || deviceId.HasValue;
 }
 
-<h3 class="mb-1 fw-bold">DNS Query Logs</h3>
-<div class="small text-secondary mb-3">@totalCount.ToString("N0") total matching queries in PostgreSQL</div>
+<div class="nm-page-header">
+    <div>
+        <h1 class="nm-page-title">DNS Query Logs</h1>
+        <p class="nm-page-subtitle nm-tabular">@totalCount.ToString("N0") matching queries stored in PostgreSQL.</p>
+    </div>
+    @if (hasFilter)
+    {
+        <a asp-action="Index" class="nm-btn nm-btn-ghost nm-btn-sm">Clear Filters</a>
+    }
+</div>
 
-<form method="get" class="nm-card p-3 mb-3 row g-2 align-items-end">
-    <div class="col-md-4">
-        <label class="form-label small text-secondary">Domain / IP</label>
-        <input type="text" name="search" class="form-control form-control-sm" value="@search" placeholder="Search domain or client IP..." />
+<section class="nm-panel mb-3" aria-label="Filter query logs">
+    <div class="nm-panel-body">
+        <form method="get" class="row g-2 align-items-end">
+            <div class="col-md-4">
+                <label class="form-label" for="log-search">Domain or Client IP</label>
+                <input id="log-search" type="search" name="search" class="form-control form-control-sm" value="@search" placeholder="Search domain or IP…" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label" for="log-device">Device</label>
+                <select id="log-device" name="deviceId" class="form-select form-select-sm">
+                    <option value="">All Devices</option>
+                    @foreach (var d in devices)
+                    {
+                        <option value="@d.Id" selected="@(deviceId == d.Id)">@d.Name</option>
+                    }
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label" for="log-action">Status</label>
+                <select id="log-action" name="action" class="form-select form-select-sm">
+                    <option value="">All</option>
+                    <option value="Deny" selected="@(action == RuleAction.Deny)">Blocked</option>
+                    <option value="Allow" selected="@(action == RuleAction.Allow)">Allowed</option>
+                </select>
+            </div>
+            <div class="col-md-2">
+                <button type="submit" class="nm-btn nm-btn-primary w-100">Filter</button>
+            </div>
+        </form>
     </div>
-    <div class="col-md-3">
-        <label class="form-label small text-secondary">Device</label>
-        <select name="deviceId" class="form-select form-select-sm">
-            <option value="">All Devices</option>
-            @foreach (var d in devices)
-            {
-                <option value="@d.Id" selected="@(deviceId == d.Id)">@d.Name</option>
-            }
-        </select>
-    </div>
-    <div class="col-md-3">
-        <label class="form-label small text-secondary">Action</label>
-        <select name="action" class="form-select form-select-sm">
-            <option value="">All</option>
-            <option value="Deny" selected="@(action == RuleAction.Deny)">Blocked</option>
-            <option value="Allow" selected="@(action == RuleAction.Allow)">Allowed</option>
-        </select>
-    </div>
-    <div class="col-md-2">
-        <button type="submit" class="btn btn-sm btn-info w-100 fw-semibold">Filter</button>
-    </div>
-</form>
+</section>
 
-<div class="nm-card p-3">
-    <div class="table-responsive">
-        <table class="table table-sm table-dark-nm mb-2">
+<section class="nm-panel" aria-label="Query log results">
+    <div class="nm-table-wrap">
+        <table class="nm-table">
             <thead>
-                <tr class="text-secondary small">
+                <tr>
                     <th>Timestamp (UTC)</th>
                     <th>Client IP</th>
                     <th>Domain</th>
                     <th>Type</th>
-                    <th>Action</th>
+                    <th>Status</th>
                     <th>Reason</th>
-                    <th>Latency</th>
+                    <th class="text-end">Latency</th>
                 </tr>
             </thead>
             <tbody>
                 @foreach (var l in Model)
                 {
                     <tr>
-                        <td class="small text-secondary text-nowrap">@l.TimestampUtc.ToString("yyyy-MM-dd HH:mm:ss")</td>
-                        <td class="small"><code>@l.ClientIp</code></td>
-                        <td class="small text-break">@l.Domain</td>
-                        <td class="small text-secondary">@l.QueryType</td>
-                        <td><span class="badge @(l.ActionTaken == RuleAction.Allow ? "badge-allow" : "badge-deny")">@l.ActionTaken</span></td>
-                        <td class="small text-secondary">@l.Reason</td>
-                        <td class="small text-secondary">@l.LatencyMs ms</td>
+                        <td class="nm-mono nm-tabular nm-text-secondary text-nowrap" style="font-size:0.78rem;">@l.TimestampUtc.ToString("yyyy-MM-dd HH:mm:ss")</td>
+                        <td class="text-nowrap"><span class="nm-code-ip" translate="no">@l.ClientIp</span></td>
+                        <td class="nm-domain-cell" translate="no">@l.Domain</td>
+                        <td class="nm-mono nm-text-muted text-nowrap" style="font-size:0.75rem;">@l.QueryType</td>
+                        <td class="text-nowrap">
+                            <span class="nm-badge @(l.ActionTaken == RuleAction.Allow ? "nm-badge-allow" : "nm-badge-deny")">
+                                <span class="nm-badge-dot" aria-hidden="true"></span>
+                                @(l.ActionTaken == RuleAction.Allow ? "Allow" : "Block")
+                            </span>
+                        </td>
+                        <td class="nm-text-secondary" style="font-size:0.78rem;">@l.Reason</td>
+                        <td class="nm-mono nm-tabular nm-text-secondary text-end text-nowrap" style="font-size:0.78rem;">@l.LatencyMs&nbsp;ms</td>
                     </tr>
                 }
-                @if (!Model.Any()) { <tr><td colspan="7" class="text-center text-secondary py-4">No matching logs.</td></tr> }
+                @if (!Model.Any())
+                {
+                    <tr>
+                        <td colspan="7" class="nm-table-empty">
+                            <div class="nm-empty">
+                                <p class="nm-empty-title">No matching logs</p>
+                                <p class="nm-empty-desc">Adjust your search query or device filter to see recorded DNS requests.</p>
+                            </div>
+                        </td>
+                    </tr>
+                }
             </tbody>
         </table>
     </div>
-    <div class="d-flex justify-content-between align-items-center small text-secondary">
-        <span>Page @(page) of @(totalPages)</span>
-        <div class="btn-group btn-group-sm">
-            <a class="btn btn-outline-secondary @(page <= 1 ? "disabled" : "")" asp-route-page="@(page - 1)" asp-route-search="@search" asp-route-action="@action" asp-route-deviceId="@deviceId">Prev</a>
-            <a class="btn btn-outline-secondary @(page >= totalPages ? "disabled" : "")" asp-route-page="@(page + 1)" asp-route-search="@search" asp-route-action="@action" asp-route-deviceId="@deviceId">Next</a>
+    @{
+        string BuildLogPageUrl(int targetPage)
+        {
+            var qs = new List<string> { $"page={targetPage}" };
+            if (!string.IsNullOrWhiteSpace(search)) qs.Add($"search={Uri.EscapeDataString(search)}");
+            if (action.HasValue) qs.Add($"action={action.Value}");
+            if (deviceId.HasValue) qs.Add($"deviceId={deviceId.Value}");
+            return "/Logs?" + string.Join("&", qs);
+        }
+    }
+    <div class="nm-panel-footer">
+        <span class="nm-tabular">Page @(page) of @(totalPages)</span>
+        <div class="d-flex gap-2">
+            <a class="nm-btn nm-btn-ghost nm-btn-sm @(page <= 1 ? "disabled" : "")"
+               aria-disabled="@(page <= 1 ? "true" : "false")"
+               tabindex="@(page <= 1 ? "-1" : null)"
+               href="@BuildLogPageUrl(page - 1)">Prev</a>
+            <a class="nm-btn nm-btn-ghost nm-btn-sm @(page >= totalPages ? "disabled" : "")"
+               aria-disabled="@(page >= totalPages ? "true" : "false")"
+               tabindex="@(page >= totalPages ? "-1" : null)"
+               href="@BuildLogPageUrl(page + 1)">Next</a>
         </div>
     </div>
-</div>
+</section>

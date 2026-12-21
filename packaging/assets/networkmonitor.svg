@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="NetworkMonitor">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="55%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#020617"/>
+    </linearGradient>
+    <linearGradient id="rimGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#22C55E"/>
+    </linearGradient>
+    <linearGradient id="pulseGrad" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="50%" stop-color="#22C55E"/>
+      <stop offset="100%" stop-color="#4ADE80"/>
+    </linearGradient>
+    <radialGradient id="glowGrad" cx="50%" cy="42%" r="48%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.22"/>
+      <stop offset="65%" stop-color="#22C55E" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Outer Shield -->
+  <path d="M256 30
+           L434 94
+           C438 95.5 440 99.5 440 104
+           L440 238
+           C440 348 366 436 256 482
+           C146 436 72 348 72 238
+           L72 104
+           C72 99.5 74 95.5 78 94
+           Z"
+        fill="url(#bgGrad)"
+        stroke="url(#rimGrad)"
+        stroke-width="20"
+        stroke-linejoin="round"/>
+
+  <!-- Subtle Inner Glow -->
+  <path d="M256 54
+           L416 112
+           L416 238
+           C416 334 352 412 256 454
+           C160 412 96 334 96 238
+           L96 112
+           Z"
+        fill="url(#glowGrad)"/>
+
+  <!-- Inner Shield Keyline -->
+  <path d="M256 62
+           L408 117
+           L408 238
+           C408 329 348 403 256 444
+           C164 403 104 329 104 238
+           L104 117
+           Z"
+        fill="none"
+        stroke="#334155"
+        stroke-opacity="0.7"
+        stroke-width="4"
+        stroke-linejoin="round"/>
+
+  <!-- Lock Shackle -->
+  <path d="M206 218
+           L206 176
+           C206 146 228 126 256 126
+           C284 126 306 146 306 176
+           L306 218"
+        fill="none"
+        stroke="#38BDF8"
+        stroke-width="24"
+        stroke-linecap="round"/>
+
+  <!-- Lock Body -->
+  <rect x="166" y="206" width="180" height="142" rx="28" ry="28"
+        fill="#0F172A"
+        stroke="#22C55E"
+        stroke-width="18"/>
+
+  <!-- Network Pulse Line across Lock Body -->
+  <polyline points="122,278 190,278 214,278 234,234 260,318 286,258 304,278 390,278"
+            fill="none"
+            stroke="url(#pulseGrad)"
+            stroke-width="18"
+            stroke-linecap="round"
+            stroke-linejoin="round"/>
+
+  <!-- Network Endpoint Nodes -->
+  <circle cx="122" cy="278" r="14" fill="#38BDF8"/>
+  <circle cx="390" cy="278" r="14" fill="#22C55E"/>
+
+  <!-- Subtle Highlight Dot on Nodes -->
+  <circle cx="122" cy="278" r="5" fill="#E0F2FE"/>
+  <circle cx="390" cy="278" r="5" fill="#DCFCE7"/>
+</svg>

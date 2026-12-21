@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>NetworkMonitor CLI __VERSION__</title>
+    <organization>io.networkmonitor</organization>
+    <domains enable_localSystem="true" enable_anywhere="false" enable_currentUserHome="false"/>
+    <options customize="never" require-scripts="false" hostArchitectures="__HOST_ARCHS__"/>
+    <allowed-os-versions>
+        <os-version min="12.0"/>
+    </allowed-os-versions>
+    <choices-outline>
+        <line choice="io.networkmonitor.cli.pkg"/>
+    </choices-outline>
+    <choice id="io.networkmonitor.cli.pkg"
+            title="NetworkMonitor CLI"
+            description="Installs headless netmon-cli and netmon-daemon to /usr/local/bin, LaunchDaemon plist, and macOS pf anchor registration.">
+        <pkg-ref id="io.networkmonitor.cli.pkg"/>
+    </choice>
+    <pkg-ref id="io.networkmonitor.cli.pkg"
+             version="__VERSION__"
+             onConclusion="none">NetworkMonitor-CLI-component.pkg</pkg-ref>
+</installer-gui-script>

@@ -65,6 +65,35 @@ public sealed class DnsPacketCodecTests
         BinaryPrimitives.WriteUInt16BigEndian(trunc.AsSpan(4, 2), 1);
         trunc[12] = 50;
         Assert.False(DnsPacketCodec.TryParseQuery(trunc, out _));
+
+        // Multiple questions (qdCount > 1) rejected to prevent smuggling
+        var multiQ = BuildQueryPacket(0x9999, "example.com");
+        BinaryPrimitives.WriteUInt16BigEndian(multiQ.AsSpan(4, 2), 2);
+        Assert.False(DnsPacketCodec.TryParseQuery(multiQ, out _));
+
+        // Compression pointer jumping into DNS header (< 12) rejected
+        var hdrPtr = new byte[18];
+        BinaryPrimitives.WriteUInt16BigEndian(hdrPtr.AsSpan(4, 2), 1);
+        BinaryPrimitives.WriteUInt16BigEndian(hdrPtr.AsSpan(12, 2), 0xC000);
+        Assert.False(DnsPacketCodec.TryParseQuery(hdrPtr, out _));
+
+        // Embedded dot or control character inside a single label rejected
+        var badLabel = BuildQueryPacket(0x8888, "good.example.com");
+        badLabel[13] = (byte)'.';
+        Assert.False(DnsPacketCodec.TryParseQuery(badLabel, out _));
+        badLabel[13] = 0x0A;
+        Assert.False(DnsPacketCodec.TryParseQuery(badLabel, out _));
+    }
+
+    [Fact]
+    public void ExtractMinimumTtlAndRewriteTxId_Work()
+    {
+        var query = BuildQueryPacket(0x1111, "example.com", 1);
+        Assert.True(DnsPacketCodec.TryParseQuery(query, out var q));
+        var resp = DnsPacketCodec.BuildBlockedResponse(query, q, BlockedResponseMode.ZeroIp, 42);
+        Assert.Equal(42u, DnsPacketCodec.ExtractMinimumTtlSeconds(resp, fallbackSeconds: 30, minSeconds: 5, maxSeconds: 300));
+        DnsPacketCodec.RewriteTransactionId(resp, 0xBEEF);
+        Assert.Equal(0xBEEF, BinaryPrimitives.ReadUInt16BigEndian(resp.AsSpan(0, 2)));
     }
 
     [Fact]

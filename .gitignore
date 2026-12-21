@@ -26,12 +26,23 @@ netbird_data/
 agent-rust/target/
 target/
 
+# Packaged release artifacts
+dist/
+
 # Flutter / Dart (Phase 3)
 mobile-flutter/.dart_tool/
 mobile-flutter/build/
 mobile-flutter/.flutter-plugins*
 mobile-flutter/ios/Pods/
 mobile-flutter/android/.gradle/
+
+# Certificates & private keys
+*.pem
+*.key
+*.pfx
+*.p12
+*.jks
+*.keystore
 
 # OS & misc
 .DS_Store

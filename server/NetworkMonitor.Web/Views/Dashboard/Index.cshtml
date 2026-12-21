@@ -9,219 +9,599 @@
     var cliCount = (int)ViewData["CliServersCount"]!;
     var onlineCli = (int)ViewData["OnlineCliCount"]!;
     var recentLogs = (List<DnsQueryLog>)ViewData["RecentLogs"]!;
-    var topLabels = System.Text.Json.JsonSerializer.Serialize(ViewData["TopBlockedLabels"]);
-    var topCounts = System.Text.Json.JsonSerializer.Serialize(ViewData["TopBlockedCounts"]);
+    var topLabelsArr = ViewData["TopBlockedLabels"] as string[] ?? [];
+    var topLabels = System.Text.Json.JsonSerializer.Serialize(topLabelsArr);
+    var topCounts = System.Text.Json.JsonSerializer.Serialize(ViewData["TopBlockedCounts"] ?? Array.Empty<int>());
+    var blockedPct = total > 0 ? Math.Round((double)blocked * 100.0 / total, 1) : 0.0;
+    var allowedPct = total > 0 ? Math.Round(100.0 - blockedPct, 1) : 0.0;
 }
 
-<div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
+<div class="nm-page-header">
     <div>
-        <h3 class="mb-0 fw-bold">Firewall Dashboard</h3>
-        <div class="small text-secondary">Real-time default-deny DNS traffic &amp; device control</div>
+        <h1 class="nm-page-title">Firewall Overview</h1>
+        <p class="nm-page-subtitle">Real-time default-deny DNS traffic, policy mode, and enrolled fleet status.</p>
     </div>
 
-    <div class="btn-group" role="group" aria-label="Master Mode">
+    <div class="nm-segmented" role="group" aria-label="Master Firewall Mode">
         @foreach (var mode in new[] { MasterMode.Strict, MasterMode.MonitorOnly, MasterMode.Lockdown })
         {
             var isActive = masterMode == mode;
-            var btnClass = mode switch
+            var activeClass = mode switch
             {
-                MasterMode.Strict => isActive ? "btn-info" : "btn-outline-info",
-                MasterMode.MonitorOnly => isActive ? "btn-warning" : "btn-outline-warning",
-                MasterMode.Lockdown => isActive ? "btn-danger" : "btn-outline-danger",
-                _ => "btn-outline-secondary"
+                MasterMode.Strict when isActive => "is-active-brand",
+                MasterMode.MonitorOnly when isActive => "is-active-warn",
+                MasterMode.Lockdown when isActive => "is-active-deny",
+                _ => ""
             };
-            <form asp-action="SetMasterMode" method="post" class="d-inline">
+            var label = mode switch
+            {
+                MasterMode.MonitorOnly => "Monitor Only",
+                _ => mode.ToString()
+            };
+            var confirmAttr = mode == MasterMode.Lockdown && !isActive
+                ? "Switch firewall to Lockdown mode? All non-protected DNS queries will be blocked."
+                : null;
+            <form asp-action="SetMasterMode" method="post" data-confirm="@confirmAttr">
                 @Html.AntiForgeryToken()
                 <input type="hidden" name="mode" value="@mode" />
-                <button type="submit" class="btn btn-sm @btnClass @(isActive ? "fw-bold" : "")">@mode</button>
+                <button type="submit" class="nm-seg-btn @activeClass" aria-pressed="@(isActive ? "true" : "false")">
+                    @if (mode == MasterMode.Strict)
+                    {
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                        </svg>
+                    }
+                    else if (mode == MasterMode.MonitorOnly)
+                    {
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                            <circle cx="12" cy="12" r="3" />
+                        </svg>
+                    }
+                    else
+                    {
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <rect x="3" y="11" width="18" height="11" rx="2" />
+                            <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                        </svg>
+                    }
+                    <span>@label</span>
+                </button>
             </form>
         }
     </div>
 </div>
 
-<div class="row g-3 mb-4">
-    <div class="col-6 col-xl-3">
-        <div class="nm-card p-3">
-            <div class="small text-secondary">Queries (24h)</div>
-            <div class="nm-kpi-value text-light mt-1">@total.ToString("N0")</div>
+<section class="nm-telemetry-strip" aria-label="24-hour firewall telemetry">
+    <div class="nm-telemetry-cell">
+        <div class="nm-telemetry-label">
+            <span>Queries (24h)</span>
+            <span id="kpi-block-rate" class="nm-tabular">@blockedPct.ToString("0.0")% blocked</span>
+        </div>
+        <div id="kpi-total" class="nm-telemetry-value">@total.ToString("N0")</div>
+        <div class="nm-ratio-bar" role="presentation" aria-hidden="true">
+            <div id="kpi-ratio-allow" class="nm-ratio-allow" style="width:@allowedPct.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)%"></div>
+            <div id="kpi-ratio-deny" class="nm-ratio-deny" style="width:@blockedPct.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)%"></div>
         </div>
     </div>
-    <div class="col-6 col-xl-3">
-        <div class="nm-card p-3">
-            <div class="small text-secondary">Blocked (24h)</div>
-            <div class="nm-kpi-value text-danger mt-1">@blocked.ToString("N0")</div>
+
+    <div class="nm-telemetry-cell">
+        <div class="nm-telemetry-label">
+            <span>Blocked (24h)</span>
+            <span class="nm-badge nm-badge-deny">Deny</span>
+        </div>
+        <div id="kpi-blocked" class="nm-telemetry-value" style="color: var(--nm-deny-text);">@blocked.ToString("N0")</div>
+        <div class="nm-telemetry-meta">Default-deny &amp; rule hits</div>
+    </div>
+
+    <div class="nm-telemetry-cell">
+        <div class="nm-telemetry-label">
+            <span>Allowed (24h)</span>
+            <span class="nm-badge nm-badge-allow">Allow</span>
+        </div>
+        <div id="kpi-allowed" class="nm-telemetry-value" style="color: var(--nm-allow-text);">@allowed.ToString("N0")</div>
+        <div class="nm-telemetry-meta">Permitted upstream queries</div>
+    </div>
+
+    <div class="nm-telemetry-cell">
+        <div class="nm-telemetry-label">
+            <span>Fleet &amp; Approvals</span>
+            <a asp-controller="Requests" asp-action="Index" class="text-decoration-none" style="color: var(--nm-warn-text); font-weight: 600;">@pending pending</a>
+        </div>
+        <div class="nm-telemetry-value">@totalDevices</div>
+        <div class="nm-telemetry-meta">
+            <span>@onlineCli of @cliCount CLI online</span>
+            <a asp-controller="Devices" asp-action="Index" class="text-decoration-none">View devices</a>
         </div>
     </div>
-    <div class="col-6 col-xl-3">
-        <div class="nm-card p-3">
-            <div class="small text-secondary">Allowed (24h)</div>
-            <div class="nm-kpi-value text-success mt-1">@allowed.ToString("N0")</div>
-        </div>
-    </div>
-    <div class="col-6 col-xl-3">
-        <div class="nm-card p-3">
-            <div class="small text-secondary">Devices / CLI Online / Pending</div>
-            <div class="nm-kpi-value text-info mt-1">@totalDevices <span class="fs-6 text-secondary">/ @onlineCli of @cliCount CLI / <a asp-controller="Requests" asp-action="Index" class="text-warning text-decoration-none">@pending req</a></span></div>
-        </div>
-    </div>
-</div>
+</section>
 
 <div class="row g-3">
-    <div class="col-lg-8">
-        <div class="nm-card p-3">
-            <div class="d-flex justify-content-between align-items-center mb-3">
-                <h6 class="mb-0 fw-semibold">Live DNS Traffic Feed</h6>
-                <span class="small text-secondary">New queries appear automatically</span>
+    <div class="col-xl-8">
+        <section class="nm-panel" aria-label="Live DNS traffic feed">
+            <div class="nm-panel-header">
+                <h2 class="nm-panel-title">
+                    <span>Live DNS Traffic Feed</span>
+                    <span id="feed-buffered-badge" class="nm-badge nm-badge-warn d-none nm-tabular">0 queued</span>
+                </h2>
+                <div class="nm-feed-toolbar">
+                    <input type="search" id="feed-search" class="form-control form-control-sm nm-feed-search" placeholder="Filter domain or IP…" aria-label="Filter live feed by domain or IP" autocomplete="off" spellcheck="false" />
+                    <div class="nm-segmented" role="group" aria-label="Filter live feed by status">
+                        <button type="button" class="nm-seg-btn is-active" data-feed-filter="all" aria-pressed="true">All</button>
+                        <button type="button" class="nm-seg-btn" data-feed-filter="Deny" aria-pressed="false">Blocked</button>
+                        <button type="button" class="nm-seg-btn" data-feed-filter="Allow" aria-pressed="false">Allowed</button>
+                    </div>
+                    <button type="button" id="feed-pause-btn" class="nm-btn nm-btn-ghost nm-btn-sm" aria-pressed="false">Pause</button>
+                </div>
             </div>
-            <div class="table-responsive" style="max-height: 520px; overflow-y: auto;">
-                <table class="table table-sm table-dark-nm align-middle mb-0">
+
+            <div class="nm-table-wrap nm-table-scroll">
+                <table class="nm-table">
                     <thead>
-                        <tr class="text-secondary small">
+                        <tr>
                             <th>Time</th>
                             <th>Client IP</th>
                             <th>Domain</th>
                             <th>Type</th>
                             <th>Status</th>
-                            <th>Actions</th>
+                            <th class="text-end">Quick Rule</th>
                         </tr>
                     </thead>
                     <tbody id="live-feed-body">
                         @foreach (var log in recentLogs)
                         {
-                            <tr>
-                                <td class="small text-secondary">@log.TimestampUtc.ToString("HH:mm:ss")</td>
-                                <td class="small"><code>@log.ClientIp</code></td>
-                                <td class="text-break">@log.Domain</td>
-                                <td class="small text-secondary">@log.QueryType</td>
-                                <td>
+                            var actionKey = log.ActionTaken == RuleAction.Allow ? "Allow" : "Deny";
+                            <tr data-status="@actionKey" data-search="@($"{log.Domain} {log.ClientIp}".ToLowerInvariant())">
+                                <td class="nm-mono nm-tabular nm-text-secondary text-nowrap" style="font-size:0.78rem;">@log.TimestampUtc.ToString("HH:mm:ss")</td>
+                                <td class="text-nowrap"><span class="nm-code-ip" translate="no">@log.ClientIp</span></td>
+                                <td class="nm-domain-cell" translate="no">@log.Domain</td>
+                                <td class="nm-mono nm-text-muted text-nowrap" style="font-size:0.75rem;">@log.QueryType</td>
+                                <td class="text-nowrap">
                                     @if (log.ActionTaken == RuleAction.Allow)
                                     {
-                                        <span class="badge badge-allow">ALLOW</span>
+                                        <span class="nm-badge nm-badge-allow"><span class="nm-badge-dot" aria-hidden="true"></span>Allow</span>
                                     }
                                     else
                                     {
-                                        <span class="badge badge-deny" title="@log.Reason">BLOCK</span>
+                                        <span class="nm-badge nm-badge-deny" title="@log.Reason"><span class="nm-badge-dot" aria-hidden="true"></span>Block</span>
                                     }
                                 </td>
-                                <td class="text-nowrap">
+                                <td class="text-end text-nowrap">
                                     <form asp-action="QuickAction" method="post" class="d-inline">
                                         @Html.AntiForgeryToken()
                                         <input type="hidden" name="domain" value="@log.Domain" />
                                         <input type="hidden" name="action" value="Allow" />
                                         <input type="hidden" name="durationMinutes" value="60" />
-                                        <button type="submit" class="btn btn-xs btn-outline-success py-0 px-1" style="font-size:0.72rem;">1h</button>
+                                        <button type="submit" class="nm-btn nm-btn-allow nm-btn-xs" aria-label="Allow @log.Domain for 1 hour">1h</button>
                                     </form>
                                     <form asp-action="QuickAction" method="post" class="d-inline">
                                         @Html.AntiForgeryToken()
                                         <input type="hidden" name="domain" value="@log.Domain" />
                                         <input type="hidden" name="action" value="Allow" />
-                                        <button type="submit" class="btn btn-xs btn-outline-info py-0 px-1" style="font-size:0.72rem;">Allow</button>
+                                        <button type="submit" class="nm-btn nm-btn-brand-outline nm-btn-xs" aria-label="Allow @log.Domain permanently">Allow</button>
                                     </form>
                                     <form asp-action="QuickAction" method="post" class="d-inline">
                                         @Html.AntiForgeryToken()
                                         <input type="hidden" name="domain" value="@log.Domain" />
                                         <input type="hidden" name="action" value="Deny" />
-                                        <button type="submit" class="btn btn-xs btn-outline-danger py-0 px-1" style="font-size:0.72rem;">Block</button>
+                                        <button type="submit" class="nm-btn nm-btn-deny nm-btn-xs" aria-label="Block @log.Domain permanently">Block</button>
                                     </form>
+                                </td>
+                            </tr>
+                        }
+                        @if (!recentLogs.Any())
+                        {
+                            <tr id="live-feed-empty">
+                                <td colspan="6" class="nm-table-empty">
+                                    <div class="nm-empty">
+                                        <span class="nm-empty-icon" aria-hidden="true">
+                                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                                                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+                                            </svg>
+                                        </span>
+                                        <p class="nm-empty-title">Waiting for DNS queries</p>
+                                        <p class="nm-empty-desc">Point a client or enrolled CLI server to this DNS gatekeeper to see live traffic appear here automatically.</p>
+                                    </div>
                                 </td>
                             </tr>
                         }
                     </tbody>
                 </table>
             </div>
-        </div>
+        </section>
     </div>
 
-    <div class="col-lg-4">
-        <div class="nm-card p-3">
-            <h6 class="fw-semibold mb-3">Top Blocked Domains (24h)</h6>
-            <canvas id="topBlockedChart" height="280"></canvas>
-        </div>
+    <div class="col-xl-4 d-flex flex-column gap-3">
+        <section class="nm-panel" aria-label="Top blocked domains in the last 24 hours">
+            <div class="nm-panel-header">
+                <h2 class="nm-panel-title">Top Blocked Domains (24h)</h2>
+                <a href="/Logs?action=Deny" class="small text-decoration-none">View logs</a>
+            </div>
+            <div class="nm-panel-body">
+                @if (topLabelsArr.Length > 0)
+                {
+                    <div class="nm-chart-box">
+                        <canvas id="topBlockedChart" aria-label="Horizontal bar chart of top blocked domains"></canvas>
+                    </div>
+                }
+                else
+                {
+                    <div class="nm-empty">
+                        <span class="nm-empty-icon" aria-hidden="true">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                                <path d="M9 12l2 2 4-4" />
+                            </svg>
+                        </span>
+                        <p class="nm-empty-title">No blocked domains yet</p>
+                        <p class="nm-empty-desc">Blocked DNS queries from the past 24 hours will be ranked here.</p>
+                    </div>
+                }
+            </div>
+        </section>
+
+        <section class="nm-panel" aria-label="Quick navigation">
+            <div class="nm-panel-header">
+                <h2 class="nm-panel-title">Quick Controls</h2>
+            </div>
+            <div class="nm-quick-list">
+                <a asp-controller="SetupKeys" asp-action="Index" class="nm-quick-link">
+                    <span class="d-flex align-items-center gap-2 min-w-0">
+                        <span class="nm-quick-link-icon" aria-hidden="true">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <circle cx="8" cy="15" r="4" />
+                                <line x1="10.85" y1="12.15" x2="19" y2="4" />
+                                <line x1="18" y1="5" x2="20" y2="7" />
+                            </svg>
+                        </span>
+                        <span class="min-w-0">
+                            <span class="nm-quick-link-title d-block">Enroll CLI Server</span>
+                            <span class="nm-quick-link-desc d-block">Generate a one-off or reusable setup key</span>
+                        </span>
+                    </span>
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="nm-text-muted flex-shrink-0" aria-hidden="true">
+                        <polyline points="9 18 15 12 9 6" />
+                    </svg>
+                </a>
+                <a asp-controller="Rules" asp-action="Index" asp-route-tab="presets" class="nm-quick-link">
+                    <span class="d-flex align-items-center gap-2 min-w-0">
+                        <span class="nm-quick-link-icon" aria-hidden="true">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                            </svg>
+                        </span>
+                        <span class="min-w-0">
+                            <span class="nm-quick-link-title d-block">Rules &amp; Service Presets</span>
+                            <span class="nm-quick-link-desc d-block">Apply global allowlists or device overrides</span>
+                        </span>
+                    </span>
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="nm-text-muted flex-shrink-0" aria-hidden="true">
+                        <polyline points="9 18 15 12 9 6" />
+                    </svg>
+                </a>
+                <a asp-controller="Logs" asp-action="Index" class="nm-quick-link">
+                    <span class="d-flex align-items-center gap-2 min-w-0">
+                        <span class="nm-quick-link-icon" aria-hidden="true">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                                <polyline points="14 2 14 8 20 8" />
+                                <line x1="8" y1="13" x2="16" y2="13" />
+                            </svg>
+                        </span>
+                        <span class="min-w-0">
+                            <span class="nm-quick-link-title d-block">Inspect Full Query Logs</span>
+                            <span class="nm-quick-link-desc d-block">Search PostgreSQL history by device or domain</span>
+                        </span>
+                    </span>
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="nm-text-muted flex-shrink-0" aria-hidden="true">
+                        <polyline points="9 18 15 12 9 6" />
+                    </svg>
+                </a>
+            </div>
+        </section>
     </div>
 </div>
 
 @section Scripts {
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
-    <script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" integrity="sha384-NrKB+u6Ts6AtkIhwPixiKTzgSKNblyhlk0Sohlgar9UHUBzai/sgnNNWWd291xqt" crossorigin="anonymous"></script>
+    <script nonce="@Context.Items["CspNonce"]">
         (function () {
+            'use strict';
+
+            // Top Blocked Chart
             const labels = @Html.Raw(topLabels);
             const counts = @Html.Raw(topCounts);
             const ctx = document.getElementById('topBlockedChart');
-            if (ctx && labels.length > 0) {
+            if (ctx && labels.length > 0 && typeof Chart !== 'undefined') {
                 new Chart(ctx, {
                     type: 'bar',
                     data: {
                         labels: labels,
                         datasets: [{
-                            label: 'Blocked',
+                            label: 'Blocked queries',
                             data: counts,
-                            backgroundColor: 'rgba(239, 68, 68, 0.65)',
-                            borderColor: '#ef4444',
-                            borderWidth: 1
+                            backgroundColor: 'rgba(239, 68, 68, 0.72)',
+                            hoverBackgroundColor: '#F87171',
+                            borderColor: '#EF4444',
+                            borderWidth: 1,
+                            borderRadius: 4,
+                            barThickness: 18
                         }]
                     },
                     options: {
                         indexAxis: 'y',
-                        plugins: { legend: { display: false } },
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: {
+                            legend: { display: false },
+                            tooltip: {
+                                backgroundColor: '#0B101B',
+                                borderColor: '#334155',
+                                borderWidth: 1,
+                                titleColor: '#F1F5F9',
+                                bodyColor: '#FCA5A5',
+                                padding: 10
+                            }
+                        },
                         scales: {
-                            x: { ticks: { color: '#94a3b8' }, grid: { color: '#253049' } },
-                            y: { ticks: { color: '#e5e7eb', font: { size: 11 } }, grid: { display: false } }
+                            x: {
+                                beginAtZero: true,
+                                ticks: {
+                                    color: '#94A3B8',
+                                    precision: 0,
+                                    font: { family: "'Fira Code', monospace", size: 11 }
+                                },
+                                grid: { color: '#1E293B' }
+                            },
+                            y: {
+                                ticks: {
+                                    color: '#E2E8F0',
+                                    font: { family: "'Fira Code', monospace", size: 11 }
+                                },
+                                grid: { display: false }
+                            }
                         }
                     }
                 });
             }
 
-            // Native WebSocket live feed
-            const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
-            const dot = document.getElementById('ws-indicator');
+            // Live KPI state
+            let totalCount = @total;
+            let blockedCount = @blocked;
+            let allowedCount = @allowed;
+            const elTotal = document.getElementById('kpi-total');
+            const elBlocked = document.getElementById('kpi-blocked');
+            const elAllowed = document.getElementById('kpi-allowed');
+            const elRate = document.getElementById('kpi-block-rate');
+            const elRatioAllow = document.getElementById('kpi-ratio-allow');
+            const elRatioDeny = document.getElementById('kpi-ratio-deny');
+            const numFmt = new Intl.NumberFormat();
+
+            function updateKpis(isAllow) {
+                totalCount += 1;
+                if (isAllow) allowedCount += 1;
+                else blockedCount += 1;
+                if (elTotal) elTotal.textContent = numFmt.format(totalCount);
+                if (elBlocked) elBlocked.textContent = numFmt.format(blockedCount);
+                if (elAllowed) elAllowed.textContent = numFmt.format(allowedCount);
+                const pct = totalCount > 0 ? ((blockedCount * 100) / totalCount) : 0;
+                const allowPct = totalCount > 0 ? (100 - pct) : 0;
+                if (elRate) elRate.textContent = pct.toFixed(1) + '% blocked';
+                if (elRatioAllow) elRatioAllow.style.width = allowPct.toFixed(2) + '%';
+                if (elRatioDeny) elRatioDeny.style.width = pct.toFixed(2) + '%';
+            }
+
+            // Live feed filter + pause/buffer controls
             const tbody = document.getElementById('live-feed-body');
+            const searchInput = document.getElementById('feed-search');
+            const filterBtns = document.querySelectorAll('[data-feed-filter]');
+            const pauseBtn = document.getElementById('feed-pause-btn');
+            const bufferedBadge = document.getElementById('feed-buffered-badge');
             const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
 
+            let activeStatus = 'all';
+            let searchTerm = '';
+            let paused = false;
+            let bufferedRows = [];
+
+            function rowMatches(tr) {
+                if (tr.id === 'live-feed-empty') return true;
+                if (activeStatus !== 'all' && tr.dataset.status !== activeStatus) return false;
+                if (searchTerm && !(tr.dataset.search || '').includes(searchTerm)) return false;
+                return true;
+            }
+
+            function applyFilters() {
+                if (!tbody) return;
+                Array.from(tbody.children).forEach(function (tr) {
+                    tr.hidden = !rowMatches(tr);
+                });
+            }
+
+            if (searchInput) {
+                searchInput.addEventListener('input', function () {
+                    searchTerm = searchInput.value.trim().toLowerCase();
+                    applyFilters();
+                });
+            }
+
+            filterBtns.forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    activeStatus = btn.getAttribute('data-feed-filter') || 'all';
+                    filterBtns.forEach(function (b) {
+                        const on = b === btn;
+                        b.classList.toggle('is-active', on);
+                        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+                    });
+                    applyFilters();
+                });
+            });
+
+            function updateBufferedBadge() {
+                if (!bufferedBadge) return;
+                if (paused && bufferedRows.length > 0) {
+                    bufferedBadge.textContent = bufferedRows.length + ' queued';
+                    bufferedBadge.classList.remove('d-none');
+                } else {
+                    bufferedBadge.classList.add('d-none');
+                }
+            }
+
+            if (pauseBtn) {
+                pauseBtn.addEventListener('click', function () {
+                    paused = !paused;
+                    pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+                    pauseBtn.setAttribute('aria-pressed', paused ? 'true' : 'false');
+                    pauseBtn.classList.toggle('nm-btn-warn', paused);
+                    pauseBtn.classList.toggle('nm-btn-ghost', !paused);
+                    if (!paused && bufferedRows.length > 0 && tbody) {
+                        while (bufferedRows.length > 0) {
+                            const row = bufferedRows.shift();
+                            insertRow(row);
+                        }
+                    }
+                    updateBufferedBadge();
+                });
+            }
+
+            function insertRow(tr) {
+                const empty = document.getElementById('live-feed-empty');
+                if (empty) empty.remove();
+                tr.hidden = !rowMatches(tr);
+                tr.classList.add('is-new');
+                tbody.insertBefore(tr, tbody.firstChild);
+                while (tbody.children.length > 80) tbody.removeChild(tbody.lastChild);
+            }
+
+            function quickForm(domain, action, dur, label, cls, ariaLabel) {
+                const form = document.createElement('form');
+                form.method = 'post';
+                form.action = '/Dashboard/QuickAction';
+                form.className = 'd-inline';
+
+                const addHidden = function (name, value) {
+                    const input = document.createElement('input');
+                    input.type = 'hidden';
+                    input.name = name;
+                    input.value = String(value ?? '');
+                    form.appendChild(input);
+                };
+
+                addHidden('__RequestVerificationToken', token);
+                addHidden('domain', domain);
+                addHidden('action', action);
+                if (dur) addHidden('durationMinutes', dur);
+
+                const btn = document.createElement('button');
+                btn.type = 'submit';
+                btn.className = 'nm-btn ' + cls + ' nm-btn-xs';
+                btn.textContent = label;
+                btn.setAttribute('aria-label', ariaLabel);
+                form.appendChild(btn);
+                return form;
+            }
+
+            function buildRow(msg) {
+                const p = msg.payload || {};
+                const domain = String(p.domain ?? '');
+                const clientIp = String(p.clientIp ?? '');
+                const isAllow = p.actionTaken === 'Allow';
+                const t = new Date(msg.timestampUtc).toTimeString().slice(0, 8);
+
+                const tr = document.createElement('tr');
+                tr.dataset.status = isAllow ? 'Allow' : 'Deny';
+                tr.dataset.search = (domain + ' ' + clientIp).toLowerCase();
+
+                const tdTime = document.createElement('td');
+                tdTime.className = 'nm-mono nm-tabular nm-text-secondary text-nowrap';
+                tdTime.style.fontSize = '0.78rem';
+                tdTime.textContent = t;
+
+                const tdIp = document.createElement('td');
+                tdIp.className = 'text-nowrap';
+                const spanIp = document.createElement('span');
+                spanIp.className = 'nm-code-ip';
+                spanIp.setAttribute('translate', 'no');
+                spanIp.textContent = clientIp;
+                tdIp.appendChild(spanIp);
+
+                const tdDomain = document.createElement('td');
+                tdDomain.className = 'nm-domain-cell';
+                tdDomain.setAttribute('translate', 'no');
+                tdDomain.textContent = domain;
+
+                const tdType = document.createElement('td');
+                tdType.className = 'nm-mono nm-text-muted text-nowrap';
+                tdType.style.fontSize = '0.75rem';
+                tdType.textContent = String(p.queryType ?? '');
+
+                const tdStatus = document.createElement('td');
+                tdStatus.className = 'text-nowrap';
+                const badge = document.createElement('span');
+                badge.className = isAllow ? 'nm-badge nm-badge-allow' : 'nm-badge nm-badge-deny';
+                if (!isAllow && p.reason) badge.title = String(p.reason);
+                const dotEl = document.createElement('span');
+                dotEl.className = 'nm-badge-dot';
+                dotEl.setAttribute('aria-hidden', 'true');
+                badge.appendChild(dotEl);
+                badge.appendChild(document.createTextNode(isAllow ? 'Allow' : 'Block'));
+                tdStatus.appendChild(badge);
+
+                const tdActions = document.createElement('td');
+                tdActions.className = 'text-end text-nowrap';
+                tdActions.appendChild(quickForm(domain, 'Allow', 60, '1h', 'nm-btn-allow', 'Allow ' + domain + ' for 1 hour'));
+                tdActions.appendChild(document.createTextNode(' '));
+                tdActions.appendChild(quickForm(domain, 'Allow', '', 'Allow', 'nm-btn-brand-outline', 'Allow ' + domain + ' permanently'));
+                tdActions.appendChild(document.createTextNode(' '));
+                tdActions.appendChild(quickForm(domain, 'Deny', '', 'Block', 'nm-btn-deny', 'Block ' + domain + ' permanently'));
+
+                tr.append(tdTime, tdIp, tdDomain, tdType, tdStatus, tdActions);
+                return { tr: tr, isAllow: isAllow };
+            }
+
+            // WebSocket status & live stream
+            const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+            const dot = document.getElementById('ws-indicator');
+            const dotMobile = document.getElementById('ws-indicator-mobile');
+            const wsLabel = document.getElementById('ws-status-label');
+
+            function setWsState(state, text) {
+                [dot, dotMobile].forEach(function (el) {
+                    if (!el) return;
+                    el.classList.remove('connected', 'reconnecting');
+                    if (state) el.classList.add(state);
+                });
+                if (wsLabel) wsLabel.textContent = text;
+            }
+
             function connect() {
+                setWsState('reconnecting', 'Connecting…');
                 const ws = new WebSocket(proto + location.host + '/ws/events');
-                ws.onopen = () => dot && dot.classList.add('connected');
-                ws.onclose = () => {
-                    dot && dot.classList.remove('connected');
+                ws.onopen = function () {
+                    setWsState('connected', 'Live stream active');
+                };
+                ws.onclose = function () {
+                    setWsState('reconnecting', 'Reconnecting…');
                     setTimeout(connect, 3000);
                 };
-                ws.onmessage = (ev) => {
+                ws.onerror = function () {
+                    setWsState('reconnecting', 'Stream interrupted');
+                };
+                ws.onmessage = function (ev) {
                     try {
                         const msg = JSON.parse(ev.data);
                         if (msg.type !== 'dns.query' || !tbody) return;
-                        const p = msg.payload;
-                        const t = new Date(msg.timestampUtc).toTimeString().slice(0, 8);
-                        const badge = p.actionTaken === 'Allow'
-                            ? '<span class="badge badge-allow">ALLOW</span>'
-                            : '<span class="badge badge-deny" title="' + esc(p.reason) + '">BLOCK</span>';
-                        const tr = document.createElement('tr');
-                        tr.innerHTML =
-                            '<td class="small text-secondary">' + t + '</td>' +
-                            '<td class="small"><code>' + esc(p.clientIp) + '</code></td>' +
-                            '<td class="text-break">' + esc(p.domain) + '</td>' +
-                            '<td class="small text-secondary">' + esc(p.queryType) + '</td>' +
-                            '<td>' + badge + '</td>' +
-                            '<td class="text-nowrap">' +
-                            quickForm(p.domain, 'Allow', 60, '1h', 'btn-outline-success') + ' ' +
-                            quickForm(p.domain, 'Allow', '', 'Allow', 'btn-outline-info') + ' ' +
-                            quickForm(p.domain, 'Deny', '', 'Block', 'btn-outline-danger') +
-                            '</td>';
-                        tbody.insertBefore(tr, tbody.firstChild);
-                        while (tbody.children.length > 60) tbody.removeChild(tbody.lastChild);
+                        const item = buildRow(msg);
+                        updateKpis(item.isAllow);
+                        if (paused) {
+                            bufferedRows.push(item.tr);
+                            if (bufferedRows.length > 80) bufferedRows.shift();
+                            updateBufferedBadge();
+                        } else {
+                            insertRow(item.tr);
+                        }
                     } catch { }
                 };
-            }
-
-            function quickForm(domain, action, dur, label, cls) {
-                return '<form method="post" action="/Dashboard/QuickAction" class="d-inline">' +
-                    '<input type="hidden" name="__RequestVerificationToken" value="' + esc(token) + '" />' +
-                    '<input type="hidden" name="domain" value="' + esc(domain) + '" />' +
-                    '<input type="hidden" name="action" value="' + esc(action) + '" />' +
-                    (dur ? '<input type="hidden" name="durationMinutes" value="' + dur + '" />' : '') +
-                    '<button type="submit" class="btn btn-xs ' + cls + ' py-0 px-1" style="font-size:0.72rem;">' + label + '</button></form>';
-            }
-
-            function esc(s) {
-                return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
             }
 
             connect();

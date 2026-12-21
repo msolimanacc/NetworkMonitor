@@ -1,6 +1,6 @@
 # PostgreSQL 17 Database Schema
 
-Database engine: **PostgreSQL 17** (`postgres:17-alpine`), accessed via **EF Core 11** + **`Npgsql.EntityFrameworkCore.PostgreSQL 11.0.0`**.
+Database engine: **PostgreSQL 17** (`postgres:17.5-alpine`), accessed via **EF Core 11** + **`Npgsql.EntityFrameworkCore.PostgreSQL 11.0.0`**.
 
 ## Entity-Relationship Diagram
 
@@ -62,8 +62,8 @@ Represents every LAN device, NetBird peer, desktop agent, mobile device, and enr
 - `id` (`uuid`, PK)
 - `name` (`varchar(128)`)
 - `hostname` (`varchar(255)`, nullable)
-- `lan_ip` (`varchar(64)`, nullable, **indexed**)
-- `net_bird_ip` (`varchar(64)`, nullable, **indexed**)
+- `lan_ip` (`varchar(64)`, nullable, **unique filtered index** `WHERE "LanIp" IS NOT NULL`)
+- `net_bird_ip` (`varchar(64)`, nullable, **unique filtered index** `WHERE "NetBirdIp" IS NOT NULL`)
 - `net_bird_peer_id` (`varchar(128)`, nullable, **indexed**)
 - `os_type` (`varchar(24)`: `Unknown` | `Windows` | `MacOS` | `Linux` | `Android` | `iOS` | `IoT`)
 - `os_version` (`varchar(128)`, nullable)
@@ -121,7 +121,7 @@ Pending requests submitted by users with `can_self_approve = false`.
 - `reviewed_at_utc` (`timestamptz`, nullable)
 
 ### `dns_query_logs`
-High-volume query audit trail written asynchronously in batches (`2s` or `200` rows).
+High-volume query audit trail written asynchronously every `2s` (up to `200` rows per tick; best-effort flush on graceful shutdown).
 - `id` (`bigint`, identity PK)
 - `timestamp_utc` (`timestamptz`, **descending index**)
 - `client_ip` (`varchar(64)`)

@@ -41,7 +41,15 @@ enum Commands {
         server: String,
 
         #[arg(long)]
-        setup_key: String,
+        setup_key: Option<String>,
+
+        /// Read setup key from a restricted file (avoids exposing secrets in `ps` / shell history)
+        #[arg(long)]
+        setup_key_file: Option<PathBuf>,
+
+        /// Read setup key from stdin
+        #[arg(long)]
+        setup_key_stdin: bool,
 
         #[arg(long)]
         name: Option<String>,
@@ -51,6 +59,18 @@ enum Commands {
 
         #[arg(long)]
         netbird_ip: Option<String>,
+
+        /// Explicit DNS server IP override when server returns a hostname
+        #[arg(long)]
+        dns_ip: Option<IpAddr>,
+
+        /// Protected control-plane/VPN IPs always exempted from blocking
+        #[arg(long = "protected-ip")]
+        protected_ips: Vec<IpAddr>,
+
+        /// Allow plaintext http:// / ws:// to non-loopback servers (NOT recommended)
+        #[arg(long)]
+        allow_insecure_http: bool,
 
         #[arg(long)]
         no_firewall: bool,
@@ -150,12 +170,32 @@ async fn main() -> Result<()> {
         Commands::Up {
             server,
             setup_key,
+            setup_key_file,
+            setup_key_stdin,
             name,
             lan_ip,
             netbird_ip,
+            dns_ip,
+            protected_ips,
+            allow_insecure_http,
             no_firewall,
             config_dir,
-        } => cmd_up(server, setup_key, name, lan_ip, netbird_ip, no_firewall, &config_dir).await,
+        } => {
+            let resolved_key = resolve_setup_key(setup_key, setup_key_file, setup_key_stdin)?;
+            cmd_up(
+                server,
+                resolved_key,
+                name,
+                lan_ip,
+                netbird_ip,
+                dns_ip,
+                protected_ips,
+                allow_insecure_http,
+                no_firewall,
+                &config_dir,
+            )
+            .await
+        }
         Commands::Status { config_dir } => cmd_status(&config_dir).await,
         Commands::Policy { config_dir, summary } => cmd_policy(&config_dir, summary).await,
         Commands::Down { config_dir } => cmd_down(&config_dir),
@@ -171,16 +211,60 @@ async fn main() -> Result<()> {
     }
 }
 
+fn resolve_setup_key(
+    setup_key: Option<String>,
+    setup_key_file: Option<PathBuf>,
+    setup_key_stdin: bool,
+) -> Result<String> {
+    if let Some(k) = setup_key {
+        let trimmed = k.trim().to_string();
+        if !trimmed.is_empty() {
+            eprintln!("Warning: --setup-key exposes the key in process listings; prefer --setup-key-file, --setup-key-stdin, or NETMON_SETUP_KEY.");
+            return Ok(trimmed);
+        }
+    }
+    if let Some(path) = setup_key_file {
+        let raw = std::fs::read_to_string(&path)
+            .with_context(|| format!("failed to read setup key from {}", path.display()))?;
+        let trimmed = raw.trim().to_string();
+        if !trimmed.is_empty() {
+            return Ok(trimmed);
+        }
+    }
+    if setup_key_stdin {
+        use std::io::Read;
+        let mut buf = String::new();
+        std::io::stdin().read_to_string(&mut buf)?;
+        let trimmed = buf.trim().to_string();
+        if !trimmed.is_empty() {
+            return Ok(trimmed);
+        }
+    }
+    if let Ok(env_key) = std::env::var("NETMON_SETUP_KEY") {
+        let trimmed = env_key.trim().to_string();
+        if !trimmed.is_empty() {
+            return Ok(trimmed);
+        }
+    }
+    anyhow::bail!(
+        "No setup key provided. Supply --setup-key-file, --setup-key-stdin, NETMON_SETUP_KEY, or --setup-key."
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn cmd_up(
     server: String,
     setup_key: String,
     name: Option<String>,
     lan_ip: Option<String>,
     netbird_ip: Option<String>,
+    dns_ip_override: Option<IpAddr>,
+    protected_ips: Vec<IpAddr>,
+    allow_insecure_http: bool,
     no_firewall: bool,
     config_dir: &Path,
 ) -> Result<()> {
-    let api = ApiClient::new(&server)?;
+    let api = ApiClient::new_with_options(&server, allow_insecure_http)?;
     let hostname = detect_hostname();
     let req = CliEnrollRequest {
         setup_key,
@@ -198,29 +282,55 @@ async fn cmd_up(
         .await
         .context("failed to enroll device with server")?;
 
+    let policy = api
+        .cli_policy(&enrolled.device_token)
+        .await
+        .context("enrolled device, but failed to fetch initial policy")?;
+
+    let mut firewall_applied = false;
+    if no_firewall {
+        println!("Firewall: skipped (--no-firewall)");
+    } else if policy.enforcement_enabled {
+        let dns_ip = match dns_ip_override {
+            Some(ip) => ip,
+            None => IpAddr::from_str(enrolled.dns_server.trim()).with_context(|| {
+                format!(
+                    "server returned non-IP dnsServer '{}'; re-run with --dns-ip <IP> or --no-firewall",
+                    enrolled.dns_server
+                )
+            })?,
+        };
+        let driver = default_platform_driver();
+        let cfg = FirewallConfig::new(dns_ip, policy.dns_port).with_protected_ips(protected_ips);
+        driver
+            .apply(&cfg)
+            .with_context(|| format!("failed to apply {} firewall rules", driver.backend_name()))?;
+        firewall_applied = true;
+        println!("Firewall: active ({})", driver.backend_name());
+    } else {
+        println!("Firewall: not applied (enforcementEnabled=false on server)");
+    }
+
     let creds = CliCredentials {
         server_url: api.base_url().to_string(),
         device_id: enrolled.device_id,
         device_token: enrolled.device_token.clone(),
         device_name: enrolled.name.clone(),
-        dns_server: enrolled.dns_server.clone(),
-        dns_port: enrolled.dns_port,
+        dns_server: dns_ip_override
+            .map(|ip| ip.to_string())
+            .unwrap_or_else(|| enrolled.dns_server.clone()),
+        dns_port: policy.dns_port,
         override_mode: enrolled.override_mode.clone(),
-        firewall_enabled: !no_firewall,
+        firewall_enabled: firewall_applied,
         applied_presets: enrolled.applied_presets.clone(),
         enrolled_at_utc: Some(Utc::now()),
     };
 
     let saved_path = creds.save(config_dir)?;
-    let policy = api
-        .cli_policy(&enrolled.device_token)
-        .await
-        .context("enrolled and saved credentials, but failed to fetch initial policy")?;
-
     println!("Enrolled device: {} ({})", enrolled.name, enrolled.device_id);
     println!("Credentials saved: {} (mode 0600 on Unix)", saved_path.display());
     println!("Server: {}", api.base_url());
-    println!("DNS target: {}:{}", enrolled.dns_server, policy.dns_port);
+    println!("DNS target: {}:{}", creds.dns_server, policy.dns_port);
     println!(
         "Policy: masterMode={}, overrideMode={}, enforcementEnabled={}, activeRules={}",
         policy.master_mode,
@@ -230,25 +340,6 @@ async fn cmd_up(
     );
     if !enrolled.applied_presets.is_empty() {
         println!("Applied presets: {}", enrolled.applied_presets.join(", "));
-    }
-
-    if no_firewall {
-        println!("Firewall: skipped (--no-firewall)");
-    } else if policy.enforcement_enabled {
-        let dns_ip = IpAddr::from_str(enrolled.dns_server.trim()).with_context(|| {
-            format!(
-                "server returned non-IP dnsServer '{}'; re-run with --no-firewall or run netmon-daemon --dns-ip <IP>",
-                enrolled.dns_server
-            )
-        })?;
-        let driver = default_platform_driver();
-        let cfg = FirewallConfig::new(dns_ip, policy.dns_port);
-        driver
-            .apply(&cfg)
-            .with_context(|| format!("failed to apply {} firewall rules", driver.backend_name()))?;
-        println!("Firewall: active ({})", driver.backend_name());
-    } else {
-        println!("Firewall: not applied (enforcementEnabled=false on server)");
     }
 
     Ok(())
@@ -391,9 +482,10 @@ mod tests {
                 netbird_ip,
                 no_firewall,
                 config_dir,
+                ..
             } => {
                 assert_eq!(server, "http://192.0.2.10:8080");
-                assert_eq!(setup_key, "nm_sk_123");
+                assert_eq!(setup_key.as_deref(), Some("nm_sk_123"));
                 assert_eq!(name.as_deref(), Some("Media Server"));
                 assert_eq!(lan_ip.as_deref(), Some("192.0.2.50"));
                 assert_eq!(netbird_ip.as_deref(), Some("100.64.0.50"));
@@ -447,6 +539,20 @@ mod tests {
             }
             _ => panic!("expected FirewallPreview command"),
         }
+    }
+
+    #[test]
+    fn supports_version_and_help_flags() {
+        use clap::error::ErrorKind;
+
+        let ver_err = Cli::try_parse_from(["netmon-cli", "--version"]).unwrap_err();
+        assert_eq!(ver_err.kind(), ErrorKind::DisplayVersion);
+
+        let short_ver_err = Cli::try_parse_from(["netmon-cli", "-V"]).unwrap_err();
+        assert_eq!(short_ver_err.kind(), ErrorKind::DisplayVersion);
+
+        let help_err = Cli::try_parse_from(["netmon-cli", "--help"]).unwrap_err();
+        assert_eq!(help_err.kind(), ErrorKind::DisplayHelp);
     }
 
     #[test]

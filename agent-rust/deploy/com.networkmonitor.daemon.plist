@@ -18,7 +18,13 @@
     <true/>
 
     <key>KeepAlive</key>
-    <true/>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+
+    <key>Umask</key>
+    <integer>63</integer>
 
     <key>StandardOutPath</key>
     <string>/var/log/netmon-daemon.log</string>

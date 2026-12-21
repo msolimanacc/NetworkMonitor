@@ -72,12 +72,16 @@ public sealed class DevicesController(
         var device = await db.Devices.FindAsync([id], ct);
         if (device is null) return NotFound();
 
-        device.Name = string.IsNullOrWhiteSpace(name) ? device.Name : name.Trim();
+        var previousOwnerId = device.OwnerUserId;
+        var cleanName = string.IsNullOrWhiteSpace(name) ? device.Name : name.Trim();
+        device.Name = cleanName.Length > 128 ? cleanName[..128] : cleanName;
         device.OwnerUserId = ownerUserId;
-        device.OverrideMode = overrideMode;
+        device.OverrideMode = Enum.IsDefined(overrideMode) ? overrideMode : device.OverrideMode;
 
         await db.SaveChangesAsync(ct);
         await policyCache.ReloadAsync(ct);
+        if (previousOwnerId.HasValue && previousOwnerId != ownerUserId)
+            await wsHub.RefreshUserDevicesAsync(previousOwnerId.Value);
         if (ownerUserId.HasValue)
             await wsHub.RefreshUserDevicesAsync(ownerUserId.Value);
 
@@ -102,15 +106,16 @@ public sealed class DevicesController(
         var device = await db.Devices.FindAsync([id], ct);
         if (device is null) return NotFound();
 
-        device.MaintenanceBypassUntilUtc = minutes > 0 ? DateTime.UtcNow.AddMinutes(minutes) : null;
+        int clampedMinutes = minutes > 0 ? Math.Clamp(minutes, 1, 525_600) : 0;
+        device.MaintenanceBypassUntilUtc = clampedMinutes > 0 ? DateTime.UtcNow.AddMinutes(clampedMinutes) : null;
         await db.SaveChangesAsync(ct);
         await policyCache.ReloadAsync(ct);
 
         if (device.ClientKind == ClientKind.ServerCli)
             await eventBus.SendCommandToDeviceAsync(device.Id, "command.sync_policy", new { reason = "maintenance_bypass" }, ct);
 
-        TempData["Success"] = minutes > 0
-            ? $"Maintenance bypass enabled for {minutes} minutes on '{device.Name}'."
+        TempData["Success"] = clampedMinutes > 0
+            ? $"Maintenance bypass enabled for {clampedMinutes} minutes on '{device.Name}'."
             : $"Maintenance bypass ended on '{device.Name}'.";
         return RedirectToAction(nameof(Details), new { id });
     }

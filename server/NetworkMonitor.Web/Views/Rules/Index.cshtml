@@ -13,148 +13,213 @@
     };
 }
 
-<h3 class="mb-1 fw-bold">Rules &amp; Service Presets</h3>
-<div class="small text-secondary mb-4">Precedence: Hard-Block &gt; Hard-Allow &gt; Device Override &gt; Device/User Rules (Deny &gt; Allow) &gt; Default Deny</div>
-
-<div class="nm-card p-3 mb-4">
-    <h6 class="fw-semibold mb-3">Add Rule</h6>
-    <form asp-action="Add" method="post">
-        @Html.AntiForgeryToken()
-        <div class="row g-2 align-items-end">
-            <div class="col-md-3">
-                <label class="form-label small text-secondary">Domain Pattern</label>
-                <input type="text" name="pattern" class="form-control form-control-sm" placeholder="example.com" required />
-            </div>
-            <div class="col-md-2">
-                <label class="form-label small text-secondary">Match</label>
-                <select name="matchType" class="form-select form-select-sm">
-                    <option value="Wildcard">Wildcard (*.domain)</option>
-                    <option value="Exact">Exact only</option>
-                </select>
-            </div>
-            <div class="col-md-2">
-                <label class="form-label small text-secondary">Scope</label>
-                <select name="scope" class="form-select form-select-sm">
-                    <option value="GlobalHardAllow">Global Hard-Allow</option>
-                    <option value="GlobalHardBlock">Global Hard-Block</option>
-                    <option value="Device">Device</option>
-                    <option value="User">User</option>
-                </select>
-            </div>
-            <div class="col-md-1">
-                <label class="form-label small text-secondary">Action</label>
-                <select name="action" class="form-select form-select-sm">
-                    <option value="Allow">Allow</option>
-                    <option value="Deny">Deny</option>
-                </select>
-            </div>
-            <div class="col-md-2">
-                <label class="form-label small text-secondary">Device (if scoped)</label>
-                <select name="deviceId" class="form-select form-select-sm">
-                    <option value="">—</option>
-                    @foreach (var d in devices) { <option value="@d.Id">@d.Name</option> }
-                </select>
-            </div>
-            <div class="col-md-2">
-                <label class="form-label small text-secondary">Duration</label>
-                <select name="durationMinutes" class="form-select form-select-sm">
-                    <option value="">Forever</option>
-                    <option value="15">15 minutes</option>
-                    <option value="60">1 hour</option>
-                    <option value="1440">24 hours</option>
-                </select>
-            </div>
-        </div>
-        <div class="row g-2 mt-2 align-items-end">
-            <div class="col-md-3">
-                <select name="userId" class="form-select form-select-sm">
-                    <option value="">User (if User-scoped)</option>
-                    @foreach (var u in users) { <option value="@u.Id">@u.Username</option> }
-                </select>
-            </div>
-            <div class="col-md-7">
-                <input type="text" name="note" class="form-control form-control-sm" placeholder="Optional note" />
-            </div>
-            <div class="col-md-2">
-                <button type="submit" class="btn btn-sm btn-info w-100 fw-semibold">Add Rule</button>
-            </div>
-        </div>
-    </form>
+<div class="nm-page-header">
+    <div>
+        <h1 class="nm-page-title">Rules &amp; Service Presets</h1>
+        <p class="nm-page-subtitle">Define global hard rules, user or device-scoped exceptions, and one-click service allowlists.</p>
+    </div>
 </div>
 
-<ul class="nav nav-pills mb-3 gap-1">
-    <li class="nav-item"><a class="nav-link py-1 px-3 @(tab == "global" ? "active bg-info text-dark" : "text-secondary")" asp-action="Index" asp-route-tab="global">Global Hard Rules</a></li>
-    <li class="nav-item"><a class="nav-link py-1 px-3 @(tab == "scoped" ? "active bg-info text-dark" : "text-secondary")" asp-action="Index" asp-route-tab="scoped">User / Device Rules</a></li>
-    <li class="nav-item"><a class="nav-link py-1 px-3 @(tab == "presets" ? "active bg-info text-dark" : "text-secondary")" asp-action="Index" asp-route-tab="presets">Service Presets</a></li>
-</ul>
+<div class="nm-precedence" role="note" aria-label="Rule evaluation precedence">
+    <span class="fw-semibold" style="color: var(--nm-text);">Precedence:</span>
+    <span class="nm-precedence-step">Hard-Block</span>
+    <span class="nm-precedence-sep" aria-hidden="true">&gt;</span>
+    <span class="nm-precedence-step">Hard-Allow</span>
+    <span class="nm-precedence-sep" aria-hidden="true">&gt;</span>
+    <span class="nm-precedence-step">Device Override</span>
+    <span class="nm-precedence-sep" aria-hidden="true">&gt;</span>
+    <span class="nm-precedence-step">Device / User (Deny &gt; Allow)</span>
+    <span class="nm-precedence-sep" aria-hidden="true">&gt;</span>
+    <span class="nm-precedence-step">Default Deny</span>
+</div>
+
+<section class="nm-panel mb-3" aria-label="Add DNS rule">
+    <div class="nm-panel-header">
+        <h2 class="nm-panel-title">Add Rule</h2>
+    </div>
+    <div class="nm-panel-body">
+        <form asp-action="Add" method="post">
+            @Html.AntiForgeryToken()
+            <div class="row g-2 align-items-end">
+                <div class="col-md-3">
+                    <label class="form-label" for="rule-pattern">Domain Pattern</label>
+                    <input id="rule-pattern" type="text" name="pattern" class="form-control form-control-sm" placeholder="example.com…" autocomplete="off" spellcheck="false" required />
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label" for="rule-match">Match</label>
+                    <select id="rule-match" name="matchType" class="form-select form-select-sm">
+                        <option value="Wildcard">Wildcard (*.domain)</option>
+                        <option value="Exact">Exact only</option>
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label" for="rule-scope">Scope</label>
+                    <select id="rule-scope" name="scope" class="form-select form-select-sm">
+                        <option value="GlobalHardAllow">Global Hard-Allow</option>
+                        <option value="GlobalHardBlock">Global Hard-Block</option>
+                        <option value="Device">Device</option>
+                        <option value="User">User</option>
+                    </select>
+                </div>
+                <div class="col-md-1">
+                    <label class="form-label" for="rule-action">Action</label>
+                    <select id="rule-action" name="action" class="form-select form-select-sm">
+                        <option value="Allow">Allow</option>
+                        <option value="Deny">Deny</option>
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label" for="rule-device">Device (optional)</label>
+                    <select id="rule-device" name="deviceId" class="form-select form-select-sm">
+                        <option value="">All / N/A</option>
+                        @foreach (var d in devices)
+                        {
+                            <option value="@d.Id">@d.Name</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label" for="rule-duration">Duration</label>
+                    <select id="rule-duration" name="durationMinutes" class="form-select form-select-sm">
+                        <option value="">Forever</option>
+                        <option value="15">15 minutes</option>
+                        <option value="60">1 hour</option>
+                        <option value="1440">24 hours</option>
+                    </select>
+                </div>
+            </div>
+            <div class="row g-2 mt-2 align-items-end">
+                <div class="col-md-3">
+                    <label class="form-label" for="rule-user">User (if User-scoped)</label>
+                    <select id="rule-user" name="userId" class="form-select form-select-sm">
+                        <option value="">None</option>
+                        @foreach (var u in users)
+                        {
+                            <option value="@u.Id">@u.Username</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-md-7">
+                    <label class="form-label" for="rule-note">Note (optional)</label>
+                    <input id="rule-note" type="text" name="note" class="form-control form-control-sm" placeholder="Reason or ticket reference…" autocomplete="off" />
+                </div>
+                <div class="col-md-2">
+                    <button type="submit" class="nm-btn nm-btn-primary w-100">Add Rule</button>
+                </div>
+            </div>
+        </form>
+    </div>
+</section>
+
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <nav class="nm-segmented" aria-label="Rule category tabs">
+        <a class="nm-seg-btn @(tab == "global" ? "is-active-brand" : "")" aria-current="@(tab == "global" ? "page" : null)" asp-action="Index" asp-route-tab="global">Global Hard Rules</a>
+        <a class="nm-seg-btn @(tab == "scoped" ? "is-active-brand" : "")" aria-current="@(tab == "scoped" ? "page" : null)" asp-action="Index" asp-route-tab="scoped">User &amp; Device Rules</a>
+        <a class="nm-seg-btn @(tab == "presets" ? "is-active-brand" : "")" aria-current="@(tab == "presets" ? "page" : null)" asp-action="Index" asp-route-tab="presets">Service Presets</a>
+    </nav>
+    <span class="small nm-text-secondary nm-tabular">
+        @(tab == "presets" ? $"{presets.Count} presets" : $"{filtered.Count} {(filtered.Count == 1 ? "rule" : "rules")}")
+    </span>
+</div>
 
 @if (tab == "presets")
 {
-    <div class="row g-3">
+    <div class="nm-preset-grid">
         @foreach (var p in presets)
         {
-            <div class="col-md-6 col-xl-4">
-                <div class="nm-card p-3 h-100 d-flex flex-column">
-                    <div class="d-flex justify-content-between align-items-start mb-1">
-                        <h6 class="fw-semibold mb-0">@p.DisplayName</h6>
-                        <span class="badge @(p.Category == "Server" ? "bg-primary" : "bg-secondary bg-opacity-50")">@p.Category</span>
+            <article class="nm-panel d-flex flex-column h-100">
+                <div class="nm-panel-body d-flex flex-column flex-grow-1">
+                    <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
+                        <h3 class="nm-panel-title">@p.DisplayName</h3>
+                        <span class="nm-badge @(p.Category == "Server" ? "nm-badge-info" : "nm-badge-neutral")">@p.Category</span>
                     </div>
-                    <p class="small text-secondary mb-2">@p.Description</p>
-                    <div class="small text-info mb-3 flex-grow-1">@string.Join(", ", p.Domains)</div>
-                    <form asp-action="ApplyPreset" method="post" class="d-flex gap-2">
+                    <p class="small nm-text-secondary mb-2">@p.Description</p>
+                    <div class="nm-preset-domains flex-grow-1" translate="no">
+                        @foreach (var domain in p.Domains)
+                        {
+                            <span class="nm-domain-chip">@domain</span>
+                        }
+                    </div>
+                    <form asp-action="ApplyPreset" method="post" class="d-flex gap-2 align-items-center">
                         @Html.AntiForgeryToken()
                         <input type="hidden" name="key" value="@p.Key" />
-                        <select name="scope" class="form-select form-select-sm">
+                        <select name="scope" class="form-select form-select-sm" aria-label="Scope for @p.DisplayName">
                             <option value="GlobalHardAllow">Global</option>
                             <option value="Device">Device</option>
                         </select>
-                        <select name="deviceId" class="form-select form-select-sm">
+                        <select name="deviceId" class="form-select form-select-sm" aria-label="Target device for @p.DisplayName">
                             <option value="">Target…</option>
-                            @foreach (var d in devices) { <option value="@d.Id">@d.Name</option> }
+                            @foreach (var d in devices)
+                            {
+                                <option value="@d.Id">@d.Name</option>
+                            }
                         </select>
-                        <button type="submit" class="btn btn-sm btn-outline-success">Allow</button>
+                        <button type="submit" class="nm-btn nm-btn-allow nm-btn-sm">Allow</button>
                     </form>
                 </div>
-            </div>
+            </article>
         }
     </div>
 }
 else
 {
-    <div class="nm-card p-3">
-        <table class="table table-sm table-dark-nm align-middle mb-0">
-            <thead>
-                <tr class="text-secondary small">
-                    <th>Pattern</th>
-                    <th>Match</th>
-                    <th>Scope</th>
-                    <th>Target</th>
-                    <th>Action</th>
-                    <th>Expires</th>
-                    <th></th>
-                </tr>
-            </thead>
-            <tbody>
-                @foreach (var r in filtered)
-                {
+    <section class="nm-panel" aria-label="Active DNS rules">
+        <div class="nm-table-wrap">
+            <table class="nm-table">
+                <thead>
                     <tr>
-                        <td><code>@r.Pattern</code> @if (!string.IsNullOrEmpty(r.PresetKey)) { <span class="badge bg-dark border border-secondary ms-1">@r.PresetKey</span> }</td>
-                        <td class="small text-secondary">@r.MatchType</td>
-                        <td class="small">@r.Scope</td>
-                        <td class="small text-secondary">@(r.Device?.Name ?? r.User?.Username ?? "All Devices")</td>
-                        <td><span class="badge @(r.Action == RuleAction.Allow ? "badge-allow" : "badge-deny")">@r.Action</span></td>
-                        <td class="small text-secondary">@(r.ExpiresAtUtc?.ToString("yyyy-MM-dd HH:mm") ?? "Forever")</td>
-                        <td class="text-end">
-                            <form asp-action="Delete" method="post" class="d-inline">
-                                @Html.AntiForgeryToken()
-                                <input type="hidden" name="id" value="@r.Id" />
-                                <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2">Delete</button>
-                            </form>
-                        </td>
+                        <th>Pattern</th>
+                        <th>Match</th>
+                        <th>Scope</th>
+                        <th>Target</th>
+                        <th>Action</th>
+                        <th>Expires (UTC)</th>
+                        <th class="text-end">Actions</th>
                     </tr>
-                }
-                @if (!filtered.Any()) { <tr><td colspan="7" class="text-center text-secondary py-4">No rules in this category yet.</td></tr> }
-            </tbody>
-        </table>
-    </div>
+                </thead>
+                <tbody>
+                    @foreach (var r in filtered)
+                    {
+                        <tr>
+                            <td>
+                                <span class="nm-domain-cell" translate="no">@r.Pattern</span>
+                                @if (!string.IsNullOrEmpty(r.PresetKey))
+                                {
+                                    <span class="nm-badge nm-badge-neutral ms-1" translate="no">@r.PresetKey</span>
+                                }
+                            </td>
+                            <td class="nm-text-secondary">@r.MatchType</td>
+                            <td class="nm-text-secondary">@r.Scope</td>
+                            <td class="nm-text-secondary">@(r.Device?.Name ?? r.User?.Username ?? "All Devices")</td>
+                            <td>
+                                <span class="nm-badge @(r.Action == RuleAction.Allow ? "nm-badge-allow" : "nm-badge-deny")">
+                                    <span class="nm-badge-dot" aria-hidden="true"></span>
+                                    @r.Action
+                                </span>
+                            </td>
+                            <td class="nm-mono nm-tabular nm-text-secondary text-nowrap" style="font-size:0.78rem;">@(r.ExpiresAtUtc?.ToString("yyyy-MM-dd HH:mm") ?? "Forever")</td>
+                            <td class="text-end">
+                                <form asp-action="Delete" method="post" class="d-inline" data-confirm="Delete DNS rule for @r.Pattern?">
+                                    @Html.AntiForgeryToken()
+                                    <input type="hidden" name="id" value="@r.Id" />
+                                    <button type="submit" class="nm-btn nm-btn-deny nm-btn-sm" aria-label="Delete rule for @r.Pattern">Delete</button>
+                                </form>
+                            </td>
+                        </tr>
+                    }
+                    @if (!filtered.Any())
+                    {
+                        <tr>
+                            <td colspan="7" class="nm-table-empty">
+                                <div class="nm-empty">
+                                    <p class="nm-empty-title">No rules in this category</p>
+                                    <p class="nm-empty-desc">Use the Add Rule form above or apply a Service Preset to allow traffic.</p>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
 }

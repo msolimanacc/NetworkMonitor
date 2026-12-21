@@ -34,19 +34,26 @@ public sealed class RulesApiController(
     IPolicyCache policyCache,
     IRealtimeEventBus eventBus) : ControllerBase
 {
+    private const int MaxDurationMinutes = 525_600; // 1 year
+
     [HttpGet("rules")]
     public async Task<IActionResult> ListRules(CancellationToken ct)
     {
         var (userId, isAdmin) = GetCaller();
         if (userId is null) return Unauthorized();
 
+        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId.Value, ct);
+        if (user is null || !user.IsActive) return Unauthorized();
+
         var query = db.DnsRules.AsNoTracking();
+        HashSet<Guid> myDeviceIds = [];
         if (!isAdmin)
         {
-            var myDeviceIds = await db.Devices.AsNoTracking()
+            var ids = await db.Devices.AsNoTracking()
                 .Where(d => d.OwnerUserId == userId.Value)
                 .Select(d => d.Id)
                 .ToListAsync(ct);
+            myDeviceIds = ids.ToHashSet();
 
             query = query.Where(r =>
                 r.Scope == RuleScope.GlobalHardBlock
@@ -55,24 +62,27 @@ public sealed class RulesApiController(
                 || (r.DeviceId.HasValue && myDeviceIds.Contains(r.DeviceId.Value)));
         }
 
-        var rules = await query
+        var rows = await query
             .OrderByDescending(r => r.CreatedAtUtc)
-            .Select(r => new
-            {
-                r.Id,
-                r.Pattern,
-                matchType = r.MatchType.ToString(),
-                action = r.Action.ToString(),
-                scope = r.Scope.ToString(),
-                r.DeviceId,
-                r.UserId,
-                r.PresetKey,
-                r.ExpiresAtUtc,
-                r.Note,
-                r.IsEnabled,
-                r.CreatedAtUtc
-            })
             .ToListAsync(ct);
+
+        var rules = rows.Select(r => new
+        {
+            r.Id,
+            r.Pattern,
+            matchType = r.MatchType.ToString(),
+            action = r.Action.ToString(),
+            scope = r.Scope.ToString(),
+            r.DeviceId,
+            r.UserId,
+            r.CreatedByUserId,
+            canDelete = CanUserDeleteRule(r, user, isAdmin, myDeviceIds),
+            r.PresetKey,
+            r.ExpiresAtUtc,
+            r.Note,
+            r.IsEnabled,
+            r.CreatedAtUtc
+        });
 
         return Ok(rules);
     }
@@ -86,9 +96,20 @@ public sealed class RulesApiController(
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId.Value, ct);
         if (user is null || !user.IsActive) return Unauthorized();
 
+        if (!Enum.IsDefined(req.MatchType) || !Enum.IsDefined(req.Action) || !Enum.IsDefined(req.Scope))
+            return BadRequest(new { error = "Invalid matchType, action, or scope." });
+
         var pattern = PolicyEvaluator.NormalizeDomain(req.Pattern);
-        if (string.IsNullOrWhiteSpace(pattern))
-            return BadRequest(new { error = "A valid domain pattern is required." });
+        if (string.IsNullOrWhiteSpace(pattern) || pattern.Length > 255)
+            return BadRequest(new { error = "A valid domain pattern (1-255 characters) is required." });
+
+        var note = string.IsNullOrWhiteSpace(req.Note) ? null : req.Note.Trim();
+        if (note?.Length > 255)
+            return BadRequest(new { error = "Note must be 255 characters or fewer." });
+
+        int? durationMinutes = req.DurationMinutes is > 0
+            ? Math.Clamp(req.DurationMinutes.Value, 1, MaxDurationMinutes)
+            : null;
 
         // Standard users cannot create Global rules
         if (!isAdmin && req.Scope is RuleScope.GlobalHardBlock or RuleScope.GlobalHardAllow)
@@ -111,7 +132,7 @@ public sealed class RulesApiController(
 
         var now = DateTime.UtcNow;
 
-        // Hierarchical guard: standard users cannot Allow a domain that Admin has Hard-Blocked
+        // Hierarchical guard: standard users cannot Allow a domain that Admin has Hard-Blocked or a DoH canary domain
         if (!isAdmin && req.Action == RuleAction.Allow)
         {
             var snapshot = policyCache.GetSnapshot();
@@ -120,6 +141,14 @@ public sealed class RulesApiController(
                 return StatusCode(StatusCodes.Status403Forbidden, new
                 {
                     error = $"Domain '{pattern}' is hard-blocked by Admin rule '{blockedRule?.NormalizedPattern}'."
+                });
+            }
+
+            if (PolicyEvaluator.IsDoHCanary(pattern))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    error = $"Domain '{pattern}' is a protected DoH canary/bypass domain and cannot be allowed by standard users."
                 });
             }
         }
@@ -139,7 +168,7 @@ public sealed class RulesApiController(
                 RequestedByUserId = user.Id,
                 Domain = pattern,
                 SuggestedMatchType = req.MatchType,
-                SuggestedDurationMinutes = req.DurationMinutes,
+                SuggestedDurationMinutes = durationMinutes,
                 Status = ApprovalRequestStatus.Pending,
                 CreatedAtUtc = now
             };
@@ -170,9 +199,9 @@ public sealed class RulesApiController(
             Scope = req.Scope,
             DeviceId = req.Scope == RuleScope.Device ? req.DeviceId : null,
             UserId = req.Scope == RuleScope.User ? user.Id : null,
-            ExpiresAtUtc = req.DurationMinutes is > 0 ? now.AddMinutes(req.DurationMinutes.Value) : null,
+            ExpiresAtUtc = durationMinutes.HasValue ? now.AddMinutes(durationMinutes.Value) : null,
             CreatedByUserId = user.Id,
-            Note = req.Note?.Trim(),
+            Note = note,
             IsEnabled = true,
             CreatedAtUtc = now
         };
@@ -196,6 +225,8 @@ public sealed class RulesApiController(
             scope = rule.Scope.ToString(),
             rule.DeviceId,
             rule.UserId,
+            rule.CreatedByUserId,
+            canDelete = isAdmin || (rule.Action != RuleAction.Deny || user.CanSelfApprove),
             rule.ExpiresAtUtc
         });
     }
@@ -206,14 +237,20 @@ public sealed class RulesApiController(
         var (userId, isAdmin) = GetCaller();
         if (userId is null) return Unauthorized();
 
+        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId.Value, ct);
+        if (user is null || !user.IsActive) return Unauthorized();
+
         var rule = await db.DnsRules.FirstOrDefaultAsync(r => r.Id == id, ct);
         if (rule is null) return NotFound();
 
         if (!isAdmin)
         {
-            if (rule.Scope is RuleScope.GlobalHardBlock or RuleScope.GlobalHardAllow)
-                return Forbid();
-            if (rule.CreatedByUserId != userId.Value && rule.UserId != userId.Value)
+            var myDeviceIds = (await db.Devices.AsNoTracking()
+                .Where(d => d.OwnerUserId == userId.Value)
+                .Select(d => d.Id)
+                .ToListAsync(ct)).ToHashSet();
+
+            if (!CanUserDeleteRule(rule, user, isAdmin: false, myDeviceIds))
                 return Forbid();
         }
 
@@ -248,6 +285,9 @@ public sealed class RulesApiController(
         var (userId, isAdmin) = GetCaller();
         if (userId is null) return Unauthorized();
 
+        if (!Enum.IsDefined(req.Scope))
+            return BadRequest(new { error = "Invalid scope." });
+
         var preset = BuiltInServicePresets.Find(key);
         if (preset is null) return NotFound(new { error = "Preset not found." });
 
@@ -257,8 +297,12 @@ public sealed class RulesApiController(
         if (!isAdmin && req.Scope is RuleScope.GlobalHardBlock or RuleScope.GlobalHardAllow)
             return Forbid();
 
-        if (!isAdmin && !user.CanSelfApprove && req.Enabled)
-            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Your account requires Admin approval to enable presets." });
+        if (!isAdmin && !user.CanSelfApprove)
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Your account requires Admin approval to modify presets." });
+
+        int? durationMinutes = req.DurationMinutes is > 0
+            ? Math.Clamp(req.DurationMinutes.Value, 1, MaxDurationMinutes)
+            : null;
 
         if (req.Scope == RuleScope.Device)
         {
@@ -271,6 +315,7 @@ public sealed class RulesApiController(
         var existingQuery = db.DnsRules.Where(r => r.PresetKey == preset.Key && r.Scope == req.Scope);
         if (req.Scope == RuleScope.Device) existingQuery = existingQuery.Where(r => r.DeviceId == req.DeviceId);
         if (req.Scope == RuleScope.User) existingQuery = existingQuery.Where(r => r.UserId == user.Id);
+        if (!isAdmin) existingQuery = existingQuery.Where(r => r.CreatedByUserId == user.Id);
 
         var existing = await existingQuery.ToListAsync(ct);
         db.DnsRules.RemoveRange(existing);
@@ -283,7 +328,7 @@ public sealed class RulesApiController(
             foreach (var domain in preset.Domains)
             {
                 var norm = PolicyEvaluator.NormalizeDomain(domain);
-                if (!isAdmin && PolicyEvaluator.IsHardBlocked(snapshot, norm, now, out _))
+                if (!isAdmin && (PolicyEvaluator.IsHardBlocked(snapshot, norm, now, out _) || PolicyEvaluator.IsDoHCanary(norm)))
                     continue;
 
                 db.DnsRules.Add(new DnsRule
@@ -295,7 +340,7 @@ public sealed class RulesApiController(
                     DeviceId = req.Scope == RuleScope.Device ? req.DeviceId : null,
                     UserId = req.Scope == RuleScope.User ? user.Id : null,
                     PresetKey = preset.Key,
-                    ExpiresAtUtc = req.DurationMinutes is > 0 ? now.AddMinutes(req.DurationMinutes.Value) : null,
+                    ExpiresAtUtc = durationMinutes.HasValue ? now.AddMinutes(durationMinutes.Value) : null,
                     CreatedByUserId = user.Id,
                     Note = $"Preset: {preset.DisplayName}",
                     IsEnabled = true,
@@ -316,6 +361,17 @@ public sealed class RulesApiController(
             new { action = "preset_toggled", presetKey = preset.Key, enabled = req.Enabled, scope = req.Scope.ToString(), deviceId = req.DeviceId }), ct);
 
         return Ok(new { preset = preset.Key, enabled = req.Enabled, count = addedDomains.Count, domains = addedDomains });
+    }
+
+    private static bool CanUserDeleteRule(DnsRule rule, AppUser user, bool isAdmin, HashSet<Guid> ownedDeviceIds)
+    {
+        if (isAdmin) return true;
+        if (rule.Scope is RuleScope.GlobalHardBlock or RuleScope.GlobalHardAllow) return false;
+        if (rule.CreatedByUserId != user.Id) return false;
+        if (rule.Action == RuleAction.Deny && !user.CanSelfApprove) return false;
+        if (rule.Scope == RuleScope.Device && (!rule.DeviceId.HasValue || !ownedDeviceIds.Contains(rule.DeviceId.Value)))
+            return false;
+        return true;
     }
 
     private (Guid? UserId, bool IsAdmin) GetCaller()

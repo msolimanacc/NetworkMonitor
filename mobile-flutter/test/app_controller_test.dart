@@ -28,19 +28,21 @@ void main() {
       );
 
       for (var i = 0; i < 250; i++) {
-        controller.handleRealtimeEvent(
-          WsEnvelope(
-            type: 'dns.query',
-            timestampUtc: DateTime.utc(2026, 12, 19, 18, 0, i % 60),
-            deviceId: 'd-1',
-            payload: {
-              'clientIp': '192.0.2.42',
-              'domain': 'host-$i.example.com',
-              'queryType': 'A',
-              'actionTaken': i.isEven ? 'Deny' : 'Allow',
-              'reason': 'test',
-              'latencyMs': 2.5,
-            },
+        controller.prependFeedItem(
+          TrafficLogDto.fromWsEnvelope(
+            WsEnvelope(
+              type: 'dns.query',
+              timestampUtc: DateTime.utc(2026, 12, 19, 18, 0, i % 60),
+              deviceId: 'd-1',
+              payload: {
+                'clientIp': '192.0.2.42',
+                'domain': 'host-$i.example.com',
+                'queryType': 'A',
+                'actionTaken': i.isEven ? 'Deny' : 'Allow',
+                'reason': 'test',
+                'latencyMs': 2.5,
+              },
+            ),
           ),
         );
       }

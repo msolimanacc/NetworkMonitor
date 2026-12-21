@@ -26,6 +26,9 @@ public sealed class NetworkMonitorWebFactory : WebApplicationFactory<Program>
         builder.UseSetting("Admin:Username", "admin");
         builder.UseSetting("Admin:Password", "AdminPass!123");
         builder.UseSetting("Jwt:SigningKey", "TEST_SIGNING_KEY_AT_LEAST_32_CHARS_LONG_2026!");
+        builder.UseSetting("Auth:RequireHttpsCookie", "false");
+        builder.UseSetting("RateLimit:AuthPermitsPerMinute", "1000");
+        builder.UseSetting("AllowedHosts", "*");
 
         builder.ConfigureServices(services =>
         {
@@ -257,9 +260,16 @@ public sealed class ApiAndHierarchyIntegrationTests : IClassFixture<NetworkMonit
         }
 
         var wsClient = _factory.Server.CreateWebSocketClient();
-        using var wsA = await wsClient.ConnectAsync(new Uri($"ws://localhost/ws/events?access_token={userAToken}"), CancellationToken.None);
-        using var wsB = await wsClient.ConnectAsync(new Uri($"ws://localhost/ws/events?access_token={userBToken}"), CancellationToken.None);
-        using var wsCli = await wsClient.ConnectAsync(new Uri($"ws://localhost/ws/events?device_token={cliToken}"), CancellationToken.None);
+        wsClient.ConfigureRequest = req => req.Headers.Authorization = $"Bearer {userAToken}";
+        using var wsA = await wsClient.ConnectAsync(new Uri("ws://localhost/ws/events"), CancellationToken.None);
+
+        var wsClientB = _factory.Server.CreateWebSocketClient();
+        wsClientB.ConfigureRequest = req => req.Headers.Authorization = $"Bearer {userBToken}";
+        using var wsB = await wsClientB.ConnectAsync(new Uri("ws://localhost/ws/events"), CancellationToken.None);
+
+        var wsClientCli = _factory.Server.CreateWebSocketClient();
+        wsClientCli.ConfigureRequest = req => req.Headers["X-Device-Token"] = cliToken;
+        using var wsCli = await wsClientCli.ConnectAsync(new Uri("ws://localhost/ws/events"), CancellationToken.None);
 
         var bus = _factory.Services.GetRequiredService<NetworkMonitor.Core.Realtime.IRealtimeEventBus>();
 

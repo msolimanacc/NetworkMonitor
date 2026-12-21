@@ -20,18 +20,40 @@ enum UiEvent {
         refresh_token: String,
         user: netmon_core::UserProfile,
     },
+    TokenRefreshed {
+        epoch: u64,
+        access_token: String,
+        refresh_token: String,
+        user: netmon_core::UserProfile,
+    },
     Health(HealthResponse),
     Daemon(Option<DaemonStatus>),
     Snapshot {
+        epoch: u64,
         devices: Vec<DeviceDto>,
         rules: Vec<DnsRuleDto>,
         presets: Vec<ServicePresetDto>,
         traffic: Vec<TrafficLogDto>,
     },
-    WsEnvelope(WsEnvelope),
-    Status(String),
-    Error(String),
-    LoggedOut,
+    WsConnected {
+        epoch: u64,
+        connected: bool,
+    },
+    WsEnvelope {
+        epoch: u64,
+        env: WsEnvelope,
+    },
+    Status {
+        epoch: u64,
+        message: String,
+    },
+    Error {
+        epoch: u64,
+        message: String,
+    },
+    SessionExpired {
+        epoch: u64,
+    },
 }
 
 pub struct NetMonApp {
@@ -41,6 +63,8 @@ pub struct NetMonApp {
     tx: mpsc::Sender<UiEvent>,
     rx: mpsc::Receiver<UiEvent>,
     ws_shutdown: Option<watch::Sender<bool>>,
+    session_epoch: u64,
+    last_daemon_poll: std::time::Instant,
 }
 
 impl NetMonApp {
@@ -78,6 +102,8 @@ impl NetMonApp {
             tx,
             rx,
             ws_shutdown: None,
+            session_epoch: 1,
+            last_daemon_poll: std::time::Instant::now(),
         };
 
         app.poll_daemon_status();
@@ -88,8 +114,32 @@ impl NetMonApp {
         app
     }
 
-    fn drain_events(&mut self) {
+    fn persist_credentials(&self) {
+        let (Some(access), Some(refresh), Some(user)) = (
+            self.state.access_token.clone(),
+            self.state.refresh_token.clone(),
+            self.state.user.clone(),
+        ) else {
+            return;
+        };
+        let creds = ClientCredentials {
+            server_url: self.state.server_url.clone(),
+            access_token: access,
+            refresh_token: refresh,
+            user_id: user.id,
+            username: user.username,
+            role: user.role,
+            can_self_approve: user.can_self_approve,
+            device_id: self.state.selected_device_id,
+            saved_at_utc: Some(chrono::Utc::now()),
+        };
+        let _ = creds.save(&default_client_config_dir());
+    }
+
+    fn drain_events(&mut self) -> bool {
+        let mut had_events = false;
         while let Ok(ev) = self.rx.try_recv() {
+            had_events = true;
             match ev {
                 UiEvent::LoginOk {
                     server_url,
@@ -97,28 +147,32 @@ impl NetMonApp {
                     refresh_token,
                     user,
                 } => {
+                    self.session_epoch += 1;
                     self.state.busy = false;
                     self.state.error_banner = None;
-                    self.state.server_url = server_url.clone();
-                    self.state.access_token = Some(access_token.clone());
-                    self.state.refresh_token = Some(refresh_token.clone());
+                    self.state.server_url = server_url;
+                    self.state.access_token = Some(access_token);
+                    self.state.refresh_token = Some(refresh_token);
                     self.state.password_input.clear();
                     self.state.status_banner = Some(format!("Signed in as {}", user.username));
-
-                    let creds = ClientCredentials {
-                        server_url,
-                        access_token,
-                        refresh_token,
-                        user_id: user.id,
-                        username: user.username.clone(),
-                        role: user.role.clone(),
-                        can_self_approve: user.can_self_approve,
-                        device_id: self.state.selected_device_id,
-                        saved_at_utc: Some(chrono::Utc::now()),
-                    };
-                    let _ = creds.save(&default_client_config_dir());
                     self.state.user = Some(user);
+                    self.persist_credentials();
                     self.refresh_all();
+                    self.start_ws();
+                }
+                UiEvent::TokenRefreshed {
+                    epoch,
+                    access_token,
+                    refresh_token,
+                    user,
+                } => {
+                    if epoch != self.session_epoch {
+                        continue;
+                    }
+                    self.state.access_token = Some(access_token);
+                    self.state.refresh_token = Some(refresh_token);
+                    self.state.user = Some(user);
+                    self.persist_credentials();
                     self.start_ws();
                 }
                 UiEvent::Health(h) => {
@@ -129,11 +183,15 @@ impl NetMonApp {
                     self.state.daemon_status = ds;
                 }
                 UiEvent::Snapshot {
+                    epoch,
                     devices,
                     rules,
                     presets,
                     traffic,
                 } => {
+                    if epoch != self.session_epoch {
+                        continue;
+                    }
                     self.state.busy = false;
                     if self.state.selected_device_id.is_none() {
                         self.state.selected_device_id = devices.first().map(|d| d.id);
@@ -143,28 +201,48 @@ impl NetMonApp {
                     self.state.presets = presets;
                     self.state.replace_feed_from_logs(traffic);
                 }
-                UiEvent::WsEnvelope(env) => {
-                    self.state.ws_connected = true;
+                UiEvent::WsConnected { epoch, connected } => {
+                    if epoch != self.session_epoch {
+                        continue;
+                    }
+                    self.state.ws_connected = connected;
+                }
+                UiEvent::WsEnvelope { epoch, env } => {
+                    if epoch != self.session_epoch {
+                        continue;
+                    }
                     self.state.ingest_ws_event(env);
                 }
-                UiEvent::Status(msg) => {
+                UiEvent::Status { epoch, message } => {
+                    if epoch != self.session_epoch {
+                        continue;
+                    }
                     self.state.busy = false;
                     self.state.error_banner = None;
-                    self.state.status_banner = Some(msg);
+                    self.state.status_banner = Some(message);
                 }
-                UiEvent::Error(msg) => {
+                UiEvent::Error { epoch, message } => {
+                    if epoch != self.session_epoch {
+                        continue;
+                    }
                     self.state.busy = false;
-                    self.state.error_banner = Some(msg);
+                    self.state.error_banner = Some(message);
                 }
-                UiEvent::LoggedOut => {
+                UiEvent::SessionExpired { epoch } => {
+                    if epoch != self.session_epoch {
+                        continue;
+                    }
+                    self.session_epoch += 1;
                     self.stop_ws();
                     let _ = ClientCredentials::remove(&default_client_config_dir());
                     self.state.clear_session();
+                    self.state.error_banner = Some("Session expired. Please sign in again.".to_string());
                     self.state.busy = false;
                 }
             }
         }
         self.tray.update_badge(self.state.tray_badge());
+        had_events
     }
 
     fn start_ws(&mut self) {
@@ -172,21 +250,39 @@ impl NetMonApp {
         let Some(token) = self.state.access_token.clone() else {
             return;
         };
+        let epoch = self.session_epoch;
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let (conn_tx, mut conn_rx) = watch::channel(false);
         self.ws_shutdown = Some(shutdown_tx);
         let cfg = WsClientConfig::new(self.state.server_url.clone(), WsAuth::Bearer(token));
         let ui_tx = self.tx.clone();
         self.runtime.spawn(async move {
             let (ws_tx, mut ws_rx) = tokio::sync::mpsc::channel(128);
+            let fwd_tx = ui_tx.clone();
             let fwd = tokio::spawn(async move {
                 while let Some(env) = ws_rx.recv().await {
-                    if ui_tx.send(UiEvent::WsEnvelope(env)).is_err() {
+                    if fwd_tx.send(UiEvent::WsEnvelope { epoch, env }).is_err() {
                         break;
                     }
                 }
             });
-            WsClient::new(cfg).run(ws_tx, shutdown_rx).await;
+            let status_tx = ui_tx.clone();
+            let status_task = tokio::spawn(async move {
+                while conn_rx.changed().await.is_ok() {
+                    let connected = *conn_rx.borrow();
+                    if status_tx
+                        .send(UiEvent::WsConnected { epoch, connected })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+            WsClient::new(cfg)
+                .run_with_status(ws_tx, shutdown_rx, Some(conn_tx))
+                .await;
             let _ = fwd.await;
+            status_task.abort();
         });
     }
 
@@ -207,12 +303,13 @@ impl NetMonApp {
         }
         self.state.busy = true;
         self.state.error_banner = None;
+        let epoch = self.session_epoch;
         let tx = self.tx.clone();
         self.runtime.spawn(async move {
             let api = match ApiClient::new(&server_url) {
                 Ok(a) => a,
                 Err(e) => {
-                    let _ = tx.send(UiEvent::Error(e.to_string()));
+                    let _ = tx.send(UiEvent::Error { epoch, message: e.to_string() });
                     return;
                 }
             };
@@ -233,7 +330,7 @@ impl NetMonApp {
                     });
                 }
                 Err(e) => {
-                    let _ = tx.send(UiEvent::Error(e.to_string()));
+                    let _ = tx.send(UiEvent::Error { epoch, message: e.to_string() });
                 }
             }
         });
@@ -243,19 +340,24 @@ impl NetMonApp {
         let server_url = self.state.server_url.clone();
         let bearer = self.state.access_token.clone();
         let refresh = self.state.refresh_token.clone();
-        self.state.busy = true;
-        let tx = self.tx.clone();
+
+        // Immediately advance epoch, stop WS, wipe local credentials & clear state before awaiting network logout
+        self.session_epoch += 1;
+        self.stop_ws();
+        let _ = ClientCredentials::remove(&default_client_config_dir());
+        self.state.clear_session();
+
         self.runtime.spawn(async move {
             if let Ok(api) = ApiClient::new(&server_url) {
                 let _ = api
                     .logout(bearer.as_deref(), &LogoutRequest { refresh_token: refresh })
                     .await;
             }
-            let _ = tx.send(UiEvent::LoggedOut);
         });
     }
 
     fn poll_daemon_status(&mut self) {
+        self.last_daemon_poll = std::time::Instant::now();
         let tx = self.tx.clone();
         self.runtime.spawn(async move {
             let client = IpcClient::default_client();
@@ -268,25 +370,92 @@ impl NetMonApp {
         let Some(token) = self.state.access_token.clone() else {
             return;
         };
+        let refresh_tok = self.state.refresh_token.clone();
         let server_url = self.state.server_url.clone();
+        let epoch = self.session_epoch;
         let tx = self.tx.clone();
         self.state.busy = true;
         self.runtime.spawn(async move {
             let api = match ApiClient::new(&server_url) {
                 Ok(a) => a,
                 Err(e) => {
-                    let _ = tx.send(UiEvent::Error(e.to_string()));
+                    let _ = tx.send(UiEvent::Error { epoch, message: e.to_string() });
                     return;
                 }
             };
             if let Ok(h) = api.health().await {
                 let _ = tx.send(UiEvent::Health(h));
             }
-            let devices = api.my_devices(&token).await.unwrap_or_default();
-            let rules = api.list_rules(&token).await.unwrap_or_default();
-            let presets = api.list_presets(&token).await.unwrap_or_default();
-            let traffic = api.recent_traffic(&token, None, None, 200).await.unwrap_or_default();
+            let mut active_token = token;
+            let devices = match api.my_devices(&active_token).await {
+                Ok(d) => d,
+                Err(e) if e.is_unauthorized() => {
+                    if let Some(rt) = refresh_tok {
+                        match api
+                            .refresh(&netmon_core::RefreshRequest {
+                                refresh_token: rt,
+                                device_name: Some("NetworkMonitor Desktop".to_string()),
+                            })
+                            .await
+                        {
+                            Ok(auth) => {
+                                active_token = auth.access_token.clone();
+                                let _ = tx.send(UiEvent::TokenRefreshed {
+                                    epoch,
+                                    access_token: auth.access_token,
+                                    refresh_token: auth.refresh_token,
+                                    user: auth.user,
+                                });
+                                match api.my_devices(&active_token).await {
+                                    Ok(d) => d,
+                                    Err(err) => {
+                                        let _ = tx.send(UiEvent::Error { epoch, message: err.to_string() });
+                                        return;
+                                    }
+                                }
+                            }
+                            Err(err) if err.is_unauthorized() || err.is_forbidden() => {
+                                let _ = tx.send(UiEvent::SessionExpired { epoch });
+                                return;
+                            }
+                            Err(err) => {
+                                let _ = tx.send(UiEvent::Error { epoch, message: err.to_string() });
+                                return;
+                            }
+                        }
+                    } else {
+                        let _ = tx.send(UiEvent::SessionExpired { epoch });
+                        return;
+                    }
+                }
+                Err(e) => {
+                    let _ = tx.send(UiEvent::Error { epoch, message: e.to_string() });
+                    return;
+                }
+            };
+            let rules = match api.list_rules(&active_token).await {
+                Ok(r) => r,
+                Err(e) => {
+                    let _ = tx.send(UiEvent::Error { epoch, message: e.to_string() });
+                    return;
+                }
+            };
+            let presets = match api.list_presets(&active_token).await {
+                Ok(p) => p,
+                Err(e) => {
+                    let _ = tx.send(UiEvent::Error { epoch, message: e.to_string() });
+                    return;
+                }
+            };
+            let traffic = match api.recent_traffic(&active_token, None, None, 200).await {
+                Ok(t) => t,
+                Err(e) => {
+                    let _ = tx.send(UiEvent::Error { epoch, message: e.to_string() });
+                    return;
+                }
+            };
             let _ = tx.send(UiEvent::Snapshot {
+                epoch,
                 devices,
                 rules,
                 presets,
@@ -312,13 +481,14 @@ impl NetMonApp {
         } else {
             None
         };
+        let epoch = self.session_epoch;
         let tx = self.tx.clone();
         self.state.busy = true;
         self.runtime.spawn(async move {
             let api = match ApiClient::new(&server_url) {
                 Ok(a) => a,
                 Err(e) => {
-                    let _ = tx.send(UiEvent::Error(e.to_string()));
+                    let _ = tx.send(UiEvent::Error { epoch, message: e.to_string() });
                     return;
                 }
             };
@@ -333,18 +503,18 @@ impl NetMonApp {
             };
             match api.create_rule(&token, &req).await {
                 Ok(CreateRuleOutcome::Created(r)) => {
-                    let _ = tx.send(UiEvent::Status(format!(
-                        "Rule applied: {} ({})",
-                        r.pattern, r.action
-                    )));
-                    if let Ok(rules) = api.list_rules(&token).await {
-                        let devices = api.my_devices(&token).await.unwrap_or_default();
-                        let presets = api.list_presets(&token).await.unwrap_or_default();
-                        let traffic = api
-                            .recent_traffic(&token, None, None, 200)
-                            .await
-                            .unwrap_or_default();
+                    let _ = tx.send(UiEvent::Status {
+                        epoch,
+                        message: format!("Rule applied: {} ({})", r.pattern, r.action),
+                    });
+                    if let (Ok(devices), Ok(rules), Ok(presets), Ok(traffic)) = (
+                        api.my_devices(&token).await,
+                        api.list_rules(&token).await,
+                        api.list_presets(&token).await,
+                        api.recent_traffic(&token, None, None, 200).await,
+                    ) {
                         let _ = tx.send(UiEvent::Snapshot {
+                            epoch,
                             devices,
                             rules,
                             presets,
@@ -353,13 +523,13 @@ impl NetMonApp {
                     }
                 }
                 Ok(CreateRuleOutcome::PendingApproval(a)) => {
-                    let _ = tx.send(UiEvent::Status(format!(
-                        "Approval request sent for {} (status: {})",
-                        a.domain, a.status
-                    )));
+                    let _ = tx.send(UiEvent::Status {
+                        epoch,
+                        message: format!("Approval request sent for {} (status: {})", a.domain, a.status),
+                    });
                 }
                 Err(e) => {
-                    let _ = tx.send(UiEvent::Error(e.to_string()));
+                    let _ = tx.send(UiEvent::Error { epoch, message: e.to_string() });
                 }
             }
         });
@@ -370,30 +540,39 @@ impl NetMonApp {
             return;
         };
         let server_url = self.state.server_url.clone();
+        let epoch = self.session_epoch;
         let tx = self.tx.clone();
         self.runtime.spawn(async move {
-            let Ok(api) = ApiClient::new(&server_url) else {
-                return;
+            let api = match ApiClient::new(&server_url) {
+                Ok(a) => a,
+                Err(e) => {
+                    let _ = tx.send(UiEvent::Error { epoch, message: e.to_string() });
+                    return;
+                }
             };
             match api.delete_rule(&token, rule_id).await {
                 Ok(()) => {
-                    let _ = tx.send(UiEvent::Status("Rule deleted".to_string()));
-                    let devices = api.my_devices(&token).await.unwrap_or_default();
-                    let rules = api.list_rules(&token).await.unwrap_or_default();
-                    let presets = api.list_presets(&token).await.unwrap_or_default();
-                    let traffic = api
-                        .recent_traffic(&token, None, None, 200)
-                        .await
-                        .unwrap_or_default();
-                    let _ = tx.send(UiEvent::Snapshot {
-                        devices,
-                        rules,
-                        presets,
-                        traffic,
+                    let _ = tx.send(UiEvent::Status {
+                        epoch,
+                        message: "Rule deleted".to_string(),
                     });
+                    if let (Ok(devices), Ok(rules), Ok(presets), Ok(traffic)) = (
+                        api.my_devices(&token).await,
+                        api.list_rules(&token).await,
+                        api.list_presets(&token).await,
+                        api.recent_traffic(&token, None, None, 200).await,
+                    ) {
+                        let _ = tx.send(UiEvent::Snapshot {
+                            epoch,
+                            devices,
+                            rules,
+                            presets,
+                            traffic,
+                        });
+                    }
                 }
                 Err(e) => {
-                    let _ = tx.send(UiEvent::Error(e.to_string()));
+                    let _ = tx.send(UiEvent::Error { epoch, message: e.to_string() });
                 }
             }
         });
@@ -410,10 +589,15 @@ impl NetMonApp {
         } else {
             None
         };
+        let epoch = self.session_epoch;
         let tx = self.tx.clone();
         self.runtime.spawn(async move {
-            let Ok(api) = ApiClient::new(&server_url) else {
-                return;
+            let api = match ApiClient::new(&server_url) {
+                Ok(a) => a,
+                Err(e) => {
+                    let _ = tx.send(UiEvent::Error { epoch, message: e.to_string() });
+                    return;
+                }
             };
             let req = TogglePresetRequest {
                 enabled,
@@ -423,15 +607,32 @@ impl NetMonApp {
             };
             match api.toggle_preset(&token, &preset_key, &req).await {
                 Ok(resp) => {
-                    let _ = tx.send(UiEvent::Status(format!(
-                        "Preset '{}' {} ({} domains)",
-                        resp.preset,
-                        if resp.enabled { "enabled" } else { "disabled" },
-                        resp.count
-                    )));
+                    let _ = tx.send(UiEvent::Status {
+                        epoch,
+                        message: format!(
+                            "Preset '{}' {} ({} domains)",
+                            resp.preset,
+                            if resp.enabled { "enabled" } else { "disabled" },
+                            resp.count
+                        ),
+                    });
+                    if let (Ok(devices), Ok(rules), Ok(presets), Ok(traffic)) = (
+                        api.my_devices(&token).await,
+                        api.list_rules(&token).await,
+                        api.list_presets(&token).await,
+                        api.recent_traffic(&token, None, None, 200).await,
+                    ) {
+                        let _ = tx.send(UiEvent::Snapshot {
+                            epoch,
+                            devices,
+                            rules,
+                            presets,
+                            traffic,
+                        });
+                    }
                 }
                 Err(e) => {
-                    let _ = tx.send(UiEvent::Error(e.to_string()));
+                    let _ = tx.send(UiEvent::Error { epoch, message: e.to_string() });
                 }
             }
         });
@@ -471,13 +672,12 @@ impl NetMonApp {
                     );
                     ui.add_space(14.0);
 
-                    let submit = ui
-                        .add_enabled(
-                            !self.state.busy,
-                            egui::Button::new("Sign In").min_size(Vec2::new(140.0, 32.0)),
-                        )
-                        .clicked()
-                        || (pw_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                    let submit = !self.state.busy
+                        && (ui
+                            .add(egui::Button::new("Sign In").min_size(Vec2::new(140.0, 32.0)))
+                            .clicked()
+                            || (pw_resp.lost_focus()
+                                && ui.input(|i| i.key_pressed(egui::Key::Enter))));
 
                     if submit {
                         self.do_login();
@@ -601,13 +801,14 @@ impl NetMonApp {
         });
 
         ui.add_space(10.0);
+        let mut selected_changed: Option<Uuid> = None;
         ScrollArea::vertical().show(ui, |ui| {
             for dev in &self.state.devices {
                 let selected = self.state.selected_device_id == Some(dev.id);
                 egui::Frame::group(ui.style()).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         if ui.selectable_label(selected, &dev.name).clicked() {
-                            self.state.selected_device_id = Some(dev.id);
+                            selected_changed = Some(dev.id);
                         }
                         ui.label(format!(
                             "mode={} | FW={} | DNS={}",
@@ -623,6 +824,10 @@ impl NetMonApp {
                 });
             }
         });
+        if let Some(id) = selected_changed {
+            self.state.selected_device_id = Some(id);
+            self.persist_credentials();
+        }
     }
 
     fn render_rules_and_presets(&mut self, ui: &mut egui::Ui) {
@@ -702,7 +907,7 @@ impl NetMonApp {
                     ui.label(RichText::new(&rule.action).strong());
                     ui.label(&rule.pattern);
                     ui.label(RichText::new(&rule.scope).color(Color32::from_gray(150)));
-                    if !rule.scope.starts_with("Global") && ui.small_button("Delete").clicked() {
+                    if rule.can_delete && ui.small_button("Delete").clicked() {
                         to_delete = Some(rule.id);
                     }
                 });
@@ -740,8 +945,17 @@ impl NetMonApp {
 
 impl eframe::App for NetMonApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.drain_events();
-        ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        let had_events = self.drain_events();
+        if self.state.is_authenticated()
+            && self.last_daemon_poll.elapsed() >= std::time::Duration::from_secs(30)
+        {
+            self.poll_daemon_status();
+        }
+        if had_events || self.state.busy {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        } else if self.state.is_authenticated() {
+            ctx.request_repaint_after(std::time::Duration::from_secs(2));
+        }
 
         if !self.state.is_authenticated() {
             egui::CentralPanel::default().show(ctx, |ui| self.render_login(ui));

@@ -118,6 +118,26 @@ public sealed class DnsGatekeeperLiveUdpTests
             await stream.ReadExactlyAsync(tcpResp, cts.Token);
             Assert.Equal(0x5555, BinaryPrimitives.ReadUInt16BigEndian(tcpResp.AsSpan(0, 2)));
             Assert.Equal(93, tcpResp[^4]);
+
+            // Non-loopback unknown LAN client MUST be blocked by default-deny (returns 0.0.0.0)
+            var blockedResp = await service.ProcessPacketAsync(query, "192.0.2.200", cts.Token);
+            Assert.NotNull(blockedResp);
+            Assert.Equal(new byte[] { 0, 0, 0, 0 }, blockedResp![^4..]);
+
+            // Adding a device rule allows that non-loopback client
+            var devId = Guid.NewGuid();
+            var dev = new PolicyDeviceEntry(devId, "192.0.2.200", null, null, DeviceOverrideMode.Inherit, null);
+            cache.Snapshot = cache.Snapshot with
+            {
+                DevicesByIp = new Dictionary<string, PolicyDeviceEntry> { ["192.0.2.200"] = dev },
+                DeviceRules = new Dictionary<Guid, IReadOnlyList<PolicyRuleEntry>>
+                {
+                    [devId] = [new PolicyRuleEntry(Guid.NewGuid(), "example.com", DomainMatchType.Wildcard, RuleAction.Allow, RuleScope.Device, devId, null, null, true)]
+                }
+            };
+            var allowedResp = await service.ProcessPacketAsync(query, "192.0.2.200", cts.Token);
+            Assert.NotNull(allowedResp);
+            Assert.Equal(new byte[] { 93, 184, 216, 34 }, allowedResp![^4..]);
         }
         finally
         {

@@ -15,12 +15,12 @@ Self-hosted, **default-deny home internet firewall and traffic monitoring platfo
 ## Key Features (Phase 1)
 
 - **Default-Deny DNS Gatekeeper (`:53` UDP/TCP)** with lock-free in-memory policy snapshot, wildcard (`*.example.com`) & exact domain matching, timed allows (`15m`, `1h`, `24h`, forever), `0.0.0.0`/`::` or `NXDOMAIN` responses with short `5s` TTL (stops secondary-DNS fallback), and built-in DoH canary blocking.
-- **8-Tier Hierarchical Policy Precedence:** System Anti-Lockout → Master Mode (`Strict` / `MonitorOnly` / `Lockdown`) → Admin Global Hard-Block → Admin Global Hard-Allow → Device Override / Timed Maintenance Bypass → Per-Device & Per-User Rules (`Deny > Allow`) → Built-in DoH Canary Block → Default Deny.
+- **8-Tier Hierarchical Policy Precedence:** System Anti-Lockout → Master Mode (`Strict` / `MonitorOnly` / `Lockdown`) → Admin Global Hard-Block → Admin Global Hard-Allow → Device Override / Timed Maintenance Bypass → Built-in DoH Canary Block → Per-Device & Per-User Rules (`Deny > Allow`) → Default Deny.
 - **Built-in Service Presets** for home apps (`youtube`, `whatsapp`, `netflix`, `github`, `microsoft`, `apple`, `google-core`, `telegram`, `zoom`, `spotify`) and Linux servers (`debian-ubuntu-apt`, `docker-hub`, `proxmox-updates`, `ntp-time`, `cloudflare`).
 - **Admin-Only Dark-Mode MVC Portal** with live WebSocket feed, one-click Allow/Hard-Block, Chart.js top blocked domains, device/user management, approval request queue, filterable PostgreSQL logs, and optional **NetBird Management API** peer sync.
 - **NetBird-Style CLI Server Management:** Generate one-off or reusable Setup Keys (`nm_sk_*`), enroll headless home servers via `POST /api/v1/cli/enroll` (receiving revocable `nm_dt_*` machine tokens), monitor online/firewall health, and push instant remote commands (`sync_policy`, `set_enforcement`, `revoke`) over WebSocket.
-- **Upstream DoH Resolution** (`https://1.1.1.1/dns-query`, `https://9.9.9.9/dns-query` by IP) with UDP/TCP fallback and TTL response cache.
-- **Docker Compose Deployment** designed for Proxmox VE LXC (`postgres:17-alpine`, `netmon-server`, `caddy:2-alpine`, `netbirdio/netbird:latest`) using `network_mode: host` so every real `192.0.2.x` LAN IP and `100.x.y.z` NetBird IP is preserved.
+- **Upstream DoH Resolution** (`https://1.1.1.1/dns-query`, `https://9.9.9.9/dns-query` by IP) with validated UDP fallback and bounded TTL response cache.
+- **Docker Compose Deployment** designed for Proxmox VE LXC (`postgres:17.5-alpine`, `netmon-server`, `caddy:2.9-alpine`, `netbirdio/netbird:0.85.2`) using `network_mode: host` so every real `192.0.2.x` LAN IP and `100.x.y.z` NetBird IP is preserved.
 
 ## Quick Start (Docker Compose)
 
@@ -30,10 +30,15 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-Then open `http://<LXC-IP>` and log in with your configured Admin credentials.
+Then open `https://<LXC-IP>` (trusting Caddy's exported local root CA from `/data/caddy/pki/authorities/local/root.crt`) and log in with your configured Admin credentials.
 
 For complete Proxmox VE LXC, consumer router (`192.0.2.1`), and NetBird VPS setup instructions, see [docs/deployment.md](docs/deployment.md).
 
 ## Documentation
 
-All architecture decisions, database schema, API contracts, and Phase 2/3 blueprints live in [`docs/`](docs/README.md).
+All architecture decisions, database schema, API contracts, client guides, and packaging docs live in [`docs/`](docs/README.md):
+
+- [Desktop Client Guide (Linux / macOS / Windows)](docs/desktop-client-guide.md) — Installers (`.deb`, `.rpm`, `.AppImage`, `.dmg`, `.pkg`, `.msi`, `.exe`), usage, tray badges, and troubleshooting
+- [Headless CLI & Server Guide (`netmon-cli` / `netmon-daemon`)](docs/cli-server-guide.md) — Static musl/DEB/RPM/MSI/PKG setup, flags, secret-safe enrollment, remote commands, and rollback
+- [Building, Packaging & Releasing Clients](docs/building-and-packaging.md) — Local Docker packager (`packaging/build-all.sh`), macOS universal builds, APT/RPM repos, Homebrew, and GitHub Actions CI
+- [Proxmox VE LXC, Router DHCP & NetBird Deployment](docs/deployment.md)

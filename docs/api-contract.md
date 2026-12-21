@@ -40,7 +40,7 @@ Response `200 OK`:
 
 ### `POST /api/v1/auth/refresh` (Anonymous)
 Request: `{ "refreshToken": "<opaque-token>", "deviceName": "Alice Pixel 8" }`
-Response `200 OK`: rotated access + refresh token pair. Returns `401` if expired or revoked.
+Response `200 OK`: rotated access + refresh token pair **plus `user` object** (matching `/auth/login`). Returns `401` if expired or revoked.
 
 ### `POST /api/v1/auth/logout` (Anonymous / Bearer)
 Request: `{ "refreshToken": "<opaque-token>" }` → revokes token, returns `204 No Content`.
@@ -56,7 +56,7 @@ Returns `{ "id", "username", "role", "canSelfApprove", "isActive" }`.
 Returns caller's devices (or all devices if caller is `Admin`).
 
 ### `POST /api/v1/devices/register`
-Registers or updates a desktop/mobile client device owned by the authenticated user.
+Registers or updates a desktop/mobile client device owned by the authenticated user. Returns `409 Conflict` if the supplied `lanIp` or `netBirdIp` is already assigned to another user's device, an unassigned device, or a `ServerCli` host; returns `400 Bad Request` for invalid/reserved/loopback/multicast IPs.
 ```json
 {
   "name": "Alice MacBook",
@@ -68,6 +68,10 @@ Registers or updates a desktop/mobile client device owned by the authenticated u
   "clientKind": "DesktopAgent",
   "agentVersion": "0.1.0"
 }
+```
+Response `200 OK`:
+```json
+{ "id": "uuid", "name": "Alice MacBook", "lanIp": "192.0.2.42", "netBirdIp": "100.64.0.12", "overrideMode": "Inherit" }
 ```
 
 ### `POST /api/v1/devices/{id}/heartbeat`
@@ -87,7 +91,7 @@ Reports online status, current IPs, agent version, and firewall health:
 ## 4. Rules & Service Presets (`/api/v1/rules`, `/api/v1/presets`, Bearer JWT)
 
 ### `GET /api/v1/rules`
-Returns applicable rules (Admin sees all; User sees global rules + their own user/device rules).
+Returns applicable rules (Admin sees all; User sees global rules + their own user/device rules), including `createdByUserId` and server-computed `canDelete`.
 
 ### `POST /api/v1/rules`
 Request:
@@ -104,18 +108,18 @@ Request:
 ```
 Responses:
 - **`201 Created`** — Rule created immediately (Admin, Deny rule, or `CanSelfApprove = true`).
-- **`202 Accepted`** — User has `CanSelfApprove = false` and requested `Allow`; returns created `ApprovalRequest` object.
-- **`403 Forbidden`** — Standard user attempted to allow a domain blocked by an Admin `GlobalHardBlock`, or targeted another user's device, or attempted `GlobalHardBlock`/`GlobalHardAllow`.
+- **`202 Accepted`** — User has `CanSelfApprove = false` and requested `Allow`; returns `{ "requestId", "status", "domain", "deviceId" }`.
+- **`403 Forbidden`** — Standard user attempted to allow a domain blocked by an Admin `GlobalHardBlock` or a built-in DoH canary domain, targeted another user's device, or attempted `GlobalHardBlock`/`GlobalHardAllow`.
 
 ### `DELETE /api/v1/rules/{id}`
-Deletes rule (Admin can delete any; standard user can delete only own `User`/`Device` rules).
+Deletes rule (Admin can delete any; standard user can delete only rules they created on their own account/currently owned device, and `CanSelfApprove = false` users cannot delete `Deny` rules).
 
 ### `GET /api/v1/presets`
 Lists built-in Home and Server service presets with their domain arrays.
 
 ### `POST /api/v1/presets/{key}/toggle`
 Request: `{ "enabled": true, "scope": "Device", "deviceId": "uuid", "durationMinutes": null }`
-Applies or removes all rules belonging to preset `{key}` (respecting `CanSelfApprove` and Admin `GlobalHardBlock`).
+Applies or removes rules belonging to preset `{key}` (returns `403` for `CanSelfApprove = false` users on both enable and disable; non-Admins only remove preset rules they created; skips Admin `GlobalHardBlock` and DoH canary domains).
 
 ---
 
@@ -155,7 +159,7 @@ Response `201 Created`:
   "appliedPresets": ["debian-ubuntu-apt", "ntp-time"]
 }
 ```
-Returns `401` for unknown/revoked/expired/exhausted setup keys.
+Returns `401` for unknown/revoked/expired/exhausted setup keys, `400 Bad Request` for invalid IP/`osType`, and `409 Conflict` if the requested `lanIp`/`netBirdIp` is already assigned to another device.
 
 ### `POST /api/v1/cli/heartbeat` (`X-Device-Token: nm_dt_...`)
 Request: `{ "lanIp", "netBirdIp", "agentVersion", "firewallActive", "dnsLocked" }`
@@ -184,9 +188,9 @@ Response `200 OK`:
 ## 7. Real-Time WebSocket (`/ws/events`)
 
 ### Authentication
-- Admin Browser: `AdminCookie` (sent automatically)
-- Desktop / Mobile App: `Authorization: Bearer <jwt>` or `?access_token=<jwt>`
-- Headless Server CLI: `X-Device-Token: <nm_dt_...>` or `?device_token=<nm_dt_...>`
+- Admin Browser: `AdminCookie` (same-origin `Origin` header validated)
+- Desktop / Mobile App: `Authorization: Bearer <jwt>` (query `?access_token=` disabled by default unless `WebSockets:AllowQueryToken=true`)
+- Headless Server CLI: `X-Device-Token: <nm_dt_...>` (query `?device_token=` disabled by default unless `WebSockets:AllowQueryToken=true`)
 
 ### Envelope Format
 ```json
@@ -203,9 +207,9 @@ Response `200 OK`:
 | Type | Visibility | Payload |
 |---|---|---|
 | `dns.query` | Admin + device owner | `{ clientIp, domain, queryType, actionTaken, reason, latencyMs }` |
-| `rule.changed` | Admin + affected user | `{ action: "added"|"deleted"|"preset_toggled", pattern, scope, deviceId }` |
+| `rule.changed` | Admin + affected user | Added/deleted: `{ action, ruleId, pattern, scope, deviceId? }`; preset toggled: `{ action: "preset_toggled", presetKey, enabled, scope, deviceId? }` |
 | `request.updated` | Admin + requesting user | `{ requestId, status, domain, deviceId }` |
-| `device.updated` | Admin + device owner | `{ deviceId, name, overrideMode, maintenanceBypassUntilUtc, online }` |
+| `device.updated` | Admin + device owner | `{ deviceId, online?, name?, overrideMode? }` (fields vary by emitter) |
 | `mode.changed` | Broadcast to all | `{ masterMode }` |
 | `command.sync_policy` | Target CLI device | `{ reason: "admin_requested" }` |
 | `command.set_enforcement` | Target CLI device | `{ enabled: true|false }` |

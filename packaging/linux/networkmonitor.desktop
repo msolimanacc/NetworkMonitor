@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=NetworkMonitor
+GenericName=DNS Lock & Firewall Client
+Comment=Monitor DNS activity, approve requests, and manage NetworkMonitor device protection
+Exec=/usr/bin/netmon-ui
+TryExec=/usr/bin/netmon-ui
+Icon=networkmonitor
+Terminal=false
+Categories=Network;Security;System;
+Keywords=dns;firewall;network;security;monitor;netmon;
+StartupNotify=true
+StartupWMClass=NetworkMonitor
