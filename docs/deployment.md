@@ -34,8 +34,10 @@ git clone https://github.com/MSDevTech/NetworkMonitor.git
 cd NetworkMonitor
 cp .env.example .env
 nano .env   # Set strong passwords, JWT secret (32+ chars), LAN/domain values, and NetBird setup key
-docker compose up -d --build
+docker compose pull && docker compose up -d
 ```
+
+`docker-compose.yml` pulls the pre-built multi-arch (`linux/amd64`, `linux/arm64`) image from `ghcr.io/msdevtech/networkmonitor-server:latest` (automatically published on every push or merge to `main`). To pin a specific version, set `NETMON_SERVER_IMAGE=ghcr.io/msdevtech/networkmonitor-server:<tag>` in `.env`. If the GHCR package visibility is set to **Private**, authenticate once with `echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin`.
 
 Verify health:
 
@@ -101,7 +103,7 @@ If an external reverse proxy (such as Nginx Proxy Manager, Traefik, or HAProxy) 
    DNS_PUBLIC_ADDRESS=192.0.2.10
    NETMON_PROTECTED_DOMAINS=netmon.example.com
    ```
-   Then recreate the stack: `docker compose up -d --build`.
+   Then pull/recreate the stack: `docker compose up -d`.
 
    *(Note: `PolicyCacheService` automatically protects the hostname from `SERVER_PUBLIC_URL`, preventing default-deny DNS lockout even on an existing database where `ProtectedDomains` is still empty.)*
 

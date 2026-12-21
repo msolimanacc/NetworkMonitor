@@ -27,8 +27,10 @@ Self-hosted, **default-deny home internet firewall and traffic monitoring platfo
 ```bash
 cp .env.example .env
 # Edit .env with strong passwords, JWT secret, and optional NetBird setup key
-docker compose up -d --build
+docker compose pull && docker compose up -d
 ```
+
+The `netmon-server` image is automatically built and published to GitHub Container Registry (`ghcr.io/msdevtech/networkmonitor-server:latest`) on every push or merge to `main`. Pin a specific release tag (e.g., `:0.1.0` or `:sha-<commit>`) via `NETMON_SERVER_IMAGE` in `.env`.
 
 Then open `https://<LXC-IP>` (trusting Caddy's exported local root CA from `/data/caddy/pki/authorities/local/root.crt`) and log in with your configured Admin credentials.
 
