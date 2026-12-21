@@ -3,6 +3,14 @@
 .env.*
 !.env.example
 
+# Private / personal infrastructure docs & local overrides (NEVER commit real IPs/domains!)
+docs/deployment-*.md
+docs/private/
+docs/*.local.md
+docs/infra-*.md
+*.local.md
+docker-compose.override.yml
+
 # .NET / C#
 bin/
 obj/

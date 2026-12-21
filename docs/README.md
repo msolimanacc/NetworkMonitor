@@ -55,4 +55,4 @@ NetworkMonitor/
 - [Building, Packaging & Releasing Clients](building-and-packaging.md)
 
 ### Operations
-- [Deployment Guide: Proxmox VE LXC, Router DHCP & NetBird VPS](deployment.md)
+- [Deployment Guide (Docker Compose, Router DHCP, NetBird & Reverse Proxy)](deployment.md)
